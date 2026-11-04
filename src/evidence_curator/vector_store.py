@@ -41,7 +41,7 @@ from psycopg import sql
 
 from arxiv_curator.config import ProjectConfig
 from evidence_curator.chunking import SECTIONS
-from evidence_curator.gateway import create_embeddings, gateway_client
+from evidence_curator.gateway import QUERY_WAIT_BUDGET_S, create_embeddings, gateway_client
 from evidence_curator.lakebase import DEFAULT_DATABASE, LakebaseConnector
 
 EMBEDDING_DIMENSION = 1024  # GTE Large through course_ops.gateway.embed
@@ -375,8 +375,12 @@ class LakebaseChunkStore:
 
         The gateway client takes the model service name; `cfg.embedding_endpoint` is the serving
         endpoint of the same model, for `ai_query` and agent resources, and the gateway refuses it.
+        A query is embedded while a user waits, so the retry budget is `QUERY_WAIT_BUDGET_S`, not
+        the batch job's; the error surfaces after that.
         """
-        response = create_embeddings(self.embedding_client, self.cfg.embedding_service, [query])
+        response = create_embeddings(
+            self.embedding_client, self.cfg.embedding_service, [query], max_wait_s=QUERY_WAIT_BUDGET_S
+        )
         return list(response.data[0].embedding)
 
     def _select(self, extra: sql.Composable) -> sql.Composed:

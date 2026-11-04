@@ -18,6 +18,7 @@ from typing import Any
 
 import httpx
 from databricks.sdk import WorkspaceClient
+from loguru import logger
 from openai import BadRequestError, OpenAI, RateLimitError
 from openai.types import CreateEmbeddingResponse
 
@@ -164,6 +165,7 @@ class EmbeddingUsage:
 RATE_LIMIT_FIRST_WAIT_S = 15.0
 RATE_LIMIT_MAX_WAIT_S = 60.0
 RATE_LIMIT_BUDGET_S = 2700.0  # give up after this much waiting in total (the job's timeout is longer)
+QUERY_WAIT_BUDGET_S = 90.0  # a single query embedding (a user is waiting): two retries, then the error surfaces
 SPLIT_AFTER_HITS = 3
 
 
@@ -202,6 +204,10 @@ def create_embeddings(
                 raise
             usage.rate_limit_hits += 1
             usage.rate_limit_wait_s = round(usage.rate_limit_wait_s + delay, 1)
+            logger.warning(
+                f"{model}: {type(exc).__name__} ({str(exc)[:120]}); waiting {delay:.0f} s "
+                f"({usage.rate_limit_wait_s:.0f} of {max_wait_s:.0f} s used)"
+            )
             time.sleep(delay)
             delay = _next_wait(delay)
 
