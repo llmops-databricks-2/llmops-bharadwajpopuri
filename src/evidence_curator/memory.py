@@ -28,7 +28,7 @@ compare and departs where the lecture notes say the teaching version falls short
 
 import json
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager
 from typing import Any
 
@@ -55,6 +55,11 @@ def replayable(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         kept.append(message)
     return kept
+
+
+def prompt_message(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep the part of a stored record that goes back to the model: role and content, nothing else."""
+    return {"role": record["role"], "content": record["content"]}
 
 
 def trim_history(messages: list[dict[str, Any]], max_messages: int) -> list[dict[str, Any]]:
@@ -134,8 +139,8 @@ class LakebaseMemory:
                 )
             )
 
-    def load_messages(self, session_id: str, max_messages: int | None = None) -> list[dict[str, Any]]:
-        """Load a session's messages for this owner, oldest first, optionally trimmed to the last turns."""
+    def load_records(self, session_id: str) -> list[dict[str, Any]]:
+        """Load a session's stored records for this owner, oldest first, as saved (with turn_id and tools metadata)."""
         with self.connect() as conn:
             rows = conn.execute(
                 sql.SQL("SELECT message FROM {table} WHERE session_id = %s AND owner = %s ORDER BY id").format(
@@ -143,7 +148,15 @@ class LakebaseMemory:
                 ),
                 (session_id, self.owner),
             ).fetchall()
-        messages = [row[0] for row in rows]
+        return [row[0] for row in rows]
+
+    def load_messages(self, session_id: str, max_messages: int | None = None) -> list[dict[str, Any]]:
+        """Load a session's messages for the next prompt: role and content only, optionally trimmed to the last turns.
+
+        The stored record carries `turn_id` and `tools` for inspection; the chat API rejects unknown
+        fields on a message (`json: unknown field "turn_id"`), so only what the model may see is replayed.
+        """
+        messages = [prompt_message(record) for record in self.load_records(session_id)]
         return trim_history(messages, max_messages) if max_messages else messages
 
     def turn_saved(self, session_id: str, turn_id: str) -> bool:

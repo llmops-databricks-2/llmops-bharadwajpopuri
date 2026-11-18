@@ -43,6 +43,8 @@ Decide what each question needs:
   enrollment figure, or which publications are linked to a trial.
 - Call both when a question mixes trial design (registry) with reported results (papers).
 - Call resolve_therapy first when the user names a brand, sponsor code or dose label you need as a filter.
+  Trial names (STEP 1, SURMOUNT-1, SCALE Obesity and Prediabetes) are not therapies: put them in the search
+  query or the registry question as they are, and never ask the user which drug a named trial tested.
 
 Evidence rules:
 - Cite every claim taken from a paper with its PMCID and the trial's NCT ID; cite registry facts with the NCT ID.
@@ -232,7 +234,8 @@ class EvidenceCuratorAgent:
                         except json.JSONDecodeError:
                             arguments = {"_raw": call.function.arguments}
                         try:
-                            ok = "error" not in json.loads(result)
+                            parsed = json.loads(result)
+                            ok = not (isinstance(parsed, dict) and parsed.get("error"))
                         except json.JSONDecodeError:
                             ok = True
                     records.append(ToolCallRecord(call.function.name, arguments, ok, seconds, len(result)))

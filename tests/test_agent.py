@@ -255,6 +255,23 @@ def test_empty_answers_are_retried_once_then_fall_back() -> None:
     assert out.answer == FALLBACK_ANSWER and out.finish_reason == "fallback" and out.iterations == 2
 
 
+def test_a_result_with_a_null_error_field_counts_as_ok() -> None:
+    """query_trials returns {"error": null, ...} on success; that is not a failed call."""
+
+    def genie(question: str, conversation_id: str | None = None) -> str:
+        return json.dumps({"status": "COMPLETED", "answer": "11 trials", "error": None})
+
+    spec = function_spec(
+        "query_trials", "Ask.", {"question": {"type": "string"}, "conversation_id": {"type": "string"}}, ["question"]
+    )
+    registry = ToolRegistry().add(ToolInfo(name="query_trials", spec=spec, exec_fn=genie))
+    agent, _ = _agent(
+        [_calls(_tool_call("query_trials", {"question": "how many?"}, "1")), _answer("11 trials.")], registry
+    )
+    out = agent.chat("How many phase 3 trials?")
+    assert out.tool_calls[0].ok is True
+
+
 def test_tool_exception_becomes_an_error_result_not_a_crash() -> None:
     """A tool that raises is reported to the model as an error result."""
 

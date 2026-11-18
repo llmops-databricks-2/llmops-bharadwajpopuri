@@ -273,11 +273,11 @@ fresh = new_agent().chat(
 )
 record("V7 follow-up in a fresh session", fresh)
 
-stored = memory_again.load_messages(session_id)
+stored = memory_again.load_records(session_id)
 other_owner = LakebaseMemory(
     LakebaseConnector(cfg.lakebase_instance or "", workspace=w), schema=memory_schema, owner="someone.else@example.com"
 )
-seen_by_other = other_owner.load_messages(session_id)
+seen_by_other = other_owner.load_records(session_id)
 resaved = memory_again.save_turn(session_id, turn1.turn_id, turn1.messages)
 logger.info(
     f"\nstored for {session_id}: {len(stored)} messages {[m['role'] for m in stored]}; other owner sees {len(seen_by_other)}; re-saving turn 1 wrote {resaved} rows"

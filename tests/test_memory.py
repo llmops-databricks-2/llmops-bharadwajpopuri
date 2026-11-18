@@ -194,7 +194,9 @@ def test_load_messages_is_ordered_scoped_and_trimmed() -> None:
     )
     loaded = memory.load_messages("s1")
     assert [m["content"] for m in loaded] == ["q1", "a1", "q2", "a2"]
-    assert all(m["turn_id"] in ("t1", "t2") for m in loaded)
+    assert all(set(m) == {"role", "content"} for m in loaded), "only role and content go back to the model"
+    records = memory.load_records("s1")
+    assert all(r["turn_id"] in ("t1", "t2") for r in records)
     assert [m["content"] for m in memory.load_messages("s1", max_messages=3)] == ["q2", "a2"]
     assert memory.load_messages("s2") == []
     assert [m["content"] for m in _memory(store, owner="someone.else@example.com").load_messages("s1")] == [
