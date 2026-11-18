@@ -333,3 +333,10 @@ def test_rag_answer_always_searches_with_the_users_words_then_answers_once() -> 
     assert calls == [{"query": "Hi there", "num_results": 5, "therapy": None}]
     assert answer.startswith("Hello") and json.loads(evidence)["results"] == [PASSAGE]
     assert len(client.requests) == 1 and "tools" not in client.requests[0]
+
+
+def test_without_tracing_the_turn_reports_no_trace() -> None:
+    """Tracing is off in this module (tests/conftest.py): the loop runs unchanged and names no trace."""
+    agent, _ = _agent([_answer("a")])
+    out = agent.chat("q")
+    assert out.answer == "a" and out.trace_id is None and out.evidence == []

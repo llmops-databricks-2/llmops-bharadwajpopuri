@@ -1,0 +1,38 @@
+# Lecture 4: tracing and evaluation, one serverless notebook task.
+#
+#   tracing_evaluation   selects the environment's experiment (Unity Catalog trace storage), runs a traced
+#                        session, evaluates the cases of eval/cases.yml with the code checks and the
+#                        evidence_fidelity judge, and reads the regression case's trace back
+#
+# Same conventions as resources/agent_tools.job.yml: the Genie space ID comes from the deployed
+# resource, the job runs as the deployer, serverless environment 5, the course usage policy. No grant
+# is changed unless apply_trace_grants is "true" and trace_writer_principal names the principal
+# (docs/trace_permissions.md). The notebook also runs locally (VS Code, OAuth) with GENIE_SPACE_ID
+# set, which is how docs/tracing_evaluation_log.md and docs/trace_examples/ are written.
+resources:
+  jobs:
+    tracing_evaluation:
+      name: job-tracing-evaluation-${bundle.target}
+      budget_policy_id: "${var.usage_policy_id}"
+      max_concurrent_runs: 1
+      parameters:
+        - name: env
+          default: ${bundle.target}
+        - name: genie_space_id
+          default: ${resources.genie_spaces.evidence-curator-space.id}
+        - name: trace_writer_principal
+          default: ""
+        - name: apply_trace_grants
+          default: "false"
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "5"
+            dependencies:
+              - ../dist/*.whl
+      tasks:
+        - task_key: tracing_evaluation
+          environment_key: default
+          timeout_seconds: 3600
+          notebook_task:
+            notebook_path: ../notebooks/tracing_evaluation.py

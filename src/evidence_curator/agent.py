@@ -12,6 +12,14 @@ returns an assistant message with `tool_calls`, the application appends it, runs
 appends one `tool` message per call, and calls the model again. Nothing the model writes is
 executed except through `ToolRegistry.execute`.
 
+Every turn is one MLflow trace (lecture 4). `chat` opens the root AGENT span and attaches the
+session, the request and the release; inside it, each step that can explain an outcome has its own
+span: `memory_load` and `memory_save` (MEMORY), one `model_call` per iteration (CHAT_MODEL, with the
+gateway's token usage), one span per executed tool (TOOL, with the arguments and the result the
+model was given). A turn that ends in the limit or the fallback result is still a *successful*
+trace, so the outcome is a tag (`finish_reason`) that can be searched, not something to infer from
+the status. What is recorded is chosen, not everything: see `evidence_curator.tracing`.
+
 Why not simple RAG: `rag_answer` below is the fixed workflow (always retrieve, then answer), kept
 for the comparison in notebooks/agent_experiments.py. It retrieves for greetings and answers
 counting questions from fragments; the agent routes those elsewhere, at the cost of one extra
@@ -25,11 +33,15 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
 
+import mlflow
+from mlflow.entities import SpanType
+from mlflow.tracing.constant import SpanAttributeKey
 from openai import OpenAI
 
 from evidence_curator.gateway import split_content
 from evidence_curator.memory import LakebaseMemory
 from evidence_curator.tools import ToolRegistry
+from evidence_curator.tracing import SESSION_KEY, message_digest, preview, release_tags, tool_output
 
 SYSTEM_PROMPT = """You are the Evidence Curator for GLP-1-based obesity therapies (semaglutide, tirzepatide, liraglutide).
 You answer research questions for pharma R&D users from two sources only: 24 open-access trial papers, searched with
@@ -92,6 +104,7 @@ class AgentResponse:
     history_loaded: int
     history_saved: int | None  # None when no session or memory; 0 when the turn was already stored
     messages: list[dict[str, Any]] = field(default_factory=list)  # the turn's new messages, in order
+    trace_id: str | None = None  # the MLflow trace of this turn; None when tracing is disabled
 
     @property
     def citations(self) -> list[str]:
@@ -102,6 +115,11 @@ class AgentResponse:
     def tools_used(self) -> list[str]:
         """Tool names in call order."""
         return [call.name for call in self.tool_calls]
+
+    @property
+    def evidence(self) -> list[str]:
+        """The tool results the model was given this turn, in call order (what an answer may be checked against)."""
+        return [m["content"] for m in self.messages if m.get("role") == "tool"]
 
 
 def citations_in(text: str) -> list[str]:
@@ -166,15 +184,113 @@ class EvidenceCuratorAgent:
             params["tools"] = self.registry.specs()
         if self.reasoning_effort is not None:
             params["reasoning_effort"] = self.reasoning_effort
-        return self.client.chat.completions.create(**params)
+        with mlflow.start_span(name="model_call", span_type=SpanType.CHAT_MODEL) as span:
+            span.set_inputs(
+                {
+                    "model": self.model,
+                    "tools_offered": self.registry.names() if "tools" in params else [],
+                    "messages": message_digest(messages),
+                }
+            )
+            response = self.client.chat.completions.create(**params)
+            prompt_tokens, completion_tokens = _usage(response)
+            choice = response.choices[0]
+            text, _reasoning = split_content(choice.message.content)
+            span.set_attribute(SpanAttributeKey.MODEL, self.model)
+            if getattr(response, "usage", None) is not None:  # absent usage is unknown, not zero
+                span.set_attribute(
+                    SpanAttributeKey.CHAT_USAGE,
+                    {
+                        "input_tokens": prompt_tokens,
+                        "output_tokens": completion_tokens,
+                        "total_tokens": prompt_tokens + completion_tokens,
+                    },
+                )
+            span.set_outputs(
+                {
+                    "finish_reason": getattr(choice, "finish_reason", None),
+                    "text": preview(text, 600),
+                    "tool_calls": [
+                        {"name": call.function.name, "arguments": call.function.arguments}
+                        for call in (getattr(choice.message, "tool_calls", None) or [])
+                    ],
+                }
+            )
+        return response
+
+    def _run_tool(self, name: str, raw_arguments: str | None) -> tuple[str, dict[str, Any], bool, float]:
+        """Execute one tool request through the registry, inside its own span; returns result, arguments, ok, seconds."""
+        try:
+            arguments = json.loads(raw_arguments or "{}")
+        except json.JSONDecodeError:
+            arguments = {"_raw": raw_arguments}
+        with mlflow.start_span(name=name, span_type=SpanType.TOOL) as span:
+            span.set_inputs(arguments)
+            t0 = time.perf_counter()
+            result = self.registry.execute(name, raw_arguments)
+            seconds = round(time.perf_counter() - t0, 2)
+            try:
+                parsed = json.loads(result)
+                ok = not (isinstance(parsed, dict) and parsed.get("error"))
+            except json.JSONDecodeError:
+                ok = True
+            span.set_outputs(tool_output(result))
+            span.set_attribute("result_chars", len(result))
+            if not ok:  # a structured error went back to the model: the turn continues, the span says so
+                span.set_status("ERROR")
+        return result, arguments, ok, seconds
+
+    def _load_history(self, session_id: str) -> list[dict[str, Any]]:
+        with mlflow.start_span(name="memory_load", span_type=SpanType.MEMORY) as span:
+            span.set_inputs({"session_id": session_id, "max_messages": self.history_messages})
+            history = self.memory.load_messages(session_id, self.history_messages)  # type: ignore[union-attr]
+            span.set_outputs({"messages": len(history), "roles": [m.get("role") for m in history]})
+        return history
+
+    def _save_turn(self, session_id: str, turn_id: str, messages: list[dict[str, Any]]) -> int:
+        with mlflow.start_span(name="memory_save", span_type=SpanType.MEMORY) as span:
+            span.set_inputs({"session_id": session_id, "turn_id": turn_id, "messages": len(messages)})
+            saved = self.memory.save_turn(session_id, turn_id, messages)  # type: ignore[union-attr]
+            span.set_outputs({"rows_written": saved})
+        return saved
 
     def chat(self, question: str, session_id: str | None = None, turn_id: str | None = None) -> AgentResponse:
-        """Answer one question, continuing the session when one is given."""
-        started = time.perf_counter()
+        """Answer one question, continuing the session when one is given; the turn is one trace.
+
+        `session_id` groups the traces of a conversation and `turn_id` identifies this request (it is
+        also the idempotency key of the memory write), so a trace can be found from either.
+        """
         turn_id = turn_id or uuid4().hex
+        with mlflow.start_span(name="evidence_curator.chat", span_type=SpanType.AGENT) as span:
+            span.set_inputs({"question": question, "session_id": session_id, "turn_id": turn_id})
+            trace_id = mlflow.get_active_trace_id()  # None when tracing is disabled: the turn runs the same
+            if trace_id:
+                mlflow.update_current_trace(
+                    tags=release_tags(),
+                    metadata={SESSION_KEY: session_id} if session_id else {},
+                    client_request_id=turn_id,
+                )
+            response = self._run_turn(question, session_id, turn_id)
+            response.trace_id = trace_id
+            if trace_id:
+                mlflow.update_current_trace(tags={"finish_reason": response.finish_reason})
+            span.set_outputs(
+                {
+                    "answer": response.answer,
+                    "finish_reason": response.finish_reason,
+                    "model_calls": response.iterations,
+                    "tools": response.tools_used,
+                    "citations": response.citations,
+                    "history_loaded": response.history_loaded,
+                }
+            )
+        return response
+
+    def _run_turn(self, question: str, session_id: str | None, turn_id: str) -> AgentResponse:
+        started = time.perf_counter()
         history: list[dict[str, Any]] = []
         if self.memory is not None and session_id:
-            history = self.memory.load_messages(session_id, self.history_messages)
+            history = self._load_history(session_id)
         user_message = {"role": "user", "content": question}
         messages: list[dict[str, Any]] = [{"role": "system", "content": self.system_prompt}, *history, user_message]
         new_messages: list[dict[str, Any]] = [user_message]
@@ -226,18 +342,7 @@ class EvidenceCuratorAgent:
                         seconds = 0.0
                         arguments: dict[str, Any] = {}
                     else:
-                        t0 = time.perf_counter()
-                        result = self.registry.execute(call.function.name, call.function.arguments)
-                        seconds = round(time.perf_counter() - t0, 2)
-                        try:
-                            arguments = json.loads(call.function.arguments or "{}")
-                        except json.JSONDecodeError:
-                            arguments = {"_raw": call.function.arguments}
-                        try:
-                            parsed = json.loads(result)
-                            ok = not (isinstance(parsed, dict) and parsed.get("error"))
-                        except json.JSONDecodeError:
-                            ok = True
+                        result, arguments, ok, seconds = self._run_tool(call.function.name, call.function.arguments)
                     records.append(ToolCallRecord(call.function.name, arguments, ok, seconds, len(result)))
                     tool_message = {"role": "tool", "tool_call_id": call.id, "content": result}
                     messages.append(tool_message)
@@ -260,7 +365,7 @@ class EvidenceCuratorAgent:
         new_messages.append(final)
         history_saved: int | None = None
         if self.memory is not None and session_id:
-            history_saved = self.memory.save_turn(session_id, turn_id, new_messages)
+            history_saved = self._save_turn(session_id, turn_id, new_messages)
         return AgentResponse(
             answer=answer,
             finish_reason=finish_reason,
