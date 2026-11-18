@@ -352,6 +352,12 @@ except Exception as exc:  # noqa: BLE001 - search needs the warehouse and SELECT
 
 # COMMAND ----------
 
+# mlflow.genai.evaluate switches on auto tracing for every supported library unless it was explicitly
+# disabled. For the OpenAI client that adds a `Completions` span with the whole prompt under each
+# `model_call`, and an `Embeddings` span with the query vector under each search (seen in the run of
+# 2026-11-18): the opposite of recording a chosen digest. The agent's own spans are the record.
+mlflow.openai.autolog(disable=True)
+
 judge = evidence_fidelity_judge(f"databricks:/{cfg.llm_endpoint}")
 scorers = [*CODE_CHECKS, judge]
 check_names = [*(check.name for check in CODE_CHECKS), JUDGE_NAME]

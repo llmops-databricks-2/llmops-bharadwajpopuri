@@ -197,11 +197,20 @@ def _sanitized(value: object, limit: int) -> object:
     if value is None or isinstance(value, bool | int | float):
         return value
     if isinstance(value, str):
+        # Unity Catalog storage returns span inputs and outputs as JSON text: read it back as structure,
+        # so values are bounded one by one instead of the whole document being cut mid-field.
+        if value[:1] in ("{", "["):
+            try:
+                return _sanitized(json.loads(value), limit)
+            except json.JSONDecodeError:
+                pass
         text = mask(value)
         return text if len(text) <= limit else text[: limit - 1] + "…"
     if isinstance(value, Mapping):
         return {mask(str(k)): _sanitized(v, limit) for k, v in value.items()}
     if isinstance(value, list | tuple):
+        if len(value) > 8 and all(isinstance(v, int | float) and not isinstance(v, bool) for v in value):
+            return f"[{len(value)} numbers]"  # an embedding vector explains nothing to a reader
         kept = [_sanitized(v, limit) for v in value[:6]]
         if len(value) > 6:
             kept.append(f"… {len(value) - 6} more")

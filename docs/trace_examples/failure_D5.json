@@ -24,7 +24,11 @@
       "type": "AGENT",
       "status": "OK",
       "duration_ms": 33412.3,
-      "inputs": "{\"question\":\"And what was the corresponding result in the liraglutide sleep-apnoea trial?\",\"session_id\":\"eval-D5-a5622c3a\",\"turn_id\":\"eval-D5-c5d9caf7\"}",
+      "inputs": {
+        "question": "And what was the corresponding result in the liraglutide sleep-apnoea trial?",
+        "session_id": "eval-D5-a5622c3a",
+        "turn_id": "eval-D5-c5d9caf7"
+      },
       "outputs": "{\"answer\":\"**SURMOUNT‑OSA (tirzepatide)** – The SURMOUNT‑OSA paper (NCT05412004) discusses the effect of tirzepatide on obstructive‑sleep‑apnea metrics, but the manuscript does not provide a numerical change in the apnea‑hypopnea index (AHI). The corpus therefore does not contain a reported AHI value for tirzepide in this trial.\\n\\n**SCALE Sleep‑Apnea (liraglutide)** – In the SCALE Sleep‑Apnea trial (NCT01557166), liraglutide 3.0 mg reduced the mean AHI by **≈ 12 events · h⁻¹** after 32 weeks compared with placebo【PMC4973216:section:0035】. This reduction was statistically significant and was accompanied by improvements in secondary sleep‑related endpoints【PMC4973216:section:0034】.\",\"citatio…",
       "attributes": {
         "session.id": "eval-D5-a5622c3a"
@@ -37,8 +41,17 @@
       "type": "MEMORY",
       "status": "OK",
       "duration_ms": 681.4,
-      "inputs": "{\"max_messages\":12,\"session_id\":\"eval-D5-a5622c3a\"}",
-      "outputs": "{\"messages\":2,\"roles\":[\"user\",\"assistant\"]}",
+      "inputs": {
+        "max_messages": 12,
+        "session_id": "eval-D5-a5622c3a"
+      },
+      "outputs": {
+        "messages": 2,
+        "roles": [
+          "user",
+          "assistant"
+        ]
+      },
       "attributes": {}
     },
     {
@@ -48,10 +61,55 @@
       "type": "CHAT_MODEL",
       "status": "OK",
       "duration_ms": 2618.7,
-      "inputs": "{\"messages\":[{\"chars\":2078,\"role\":\"system\"},{\"chars\":75,\"preview\":\"What did SURMOUNT-OSA report for the apnea-hypopnea index with tirzepatide?\",\"role\":\"user\"},{\"chars\":216,\"preview\":\"The SURMOUNT-OSA paper in the corpus (NCT05412004) covers secondary cardiometabolic outcomes; the retrieved passages describe the trial and that the apnea-hypopnea index improved, but give no quantitative AHI change.\",\"role\":\"assistant\"},{\"chars\":76,\"preview\":\"And what was the corresponding result in the liraglutide sleep-apnoea trial?\",\"role\":\"user\"}],\"model\":\"course_ops.gateway.chat\",\"tools_offered\":[\"search_papers\",\"query_trials\",\"resolve_therapy\"]}",
-      "outputs": "{\"finish_reason\":\"tool_calls\",\"text\":\"\",\"tool_calls\":[{\"arguments\":\"{\\n    \\\"query\\\": \\\"apnea-hypopnea index tirzepatide SURMOUNT-OSA\\\",\\n    \\\"therapy\\\": \\\"tirzepatide\\\",\\n    \\\"num_results\\\": 5\\n}\",\"name\":\"search_papers\"}]}",
+      "inputs": {
+        "messages": [
+          {
+            "chars": 2078,
+            "role": "system"
+          },
+          {
+            "chars": 75,
+            "preview": "What did SURMOUNT-OSA report for the apnea-hypopnea index with tirzepatide?",
+            "role": "user"
+          },
+          {
+            "chars": 216,
+            "preview": "The SURMOUNT-OSA paper in the corpus (NCT05412004) covers secondary cardiometabolic outcomes; the retrieved passages describe the trial and that the apnea-hypopnea index improved, but give no quantitative AHI change.",
+            "role": "assistant"
+          },
+          {
+            "chars": 76,
+            "preview": "And what was the corresponding result in the liraglutide sleep-apnoea trial?",
+            "role": "user"
+          }
+        ],
+        "model": "course_ops.gateway.chat",
+        "tools_offered": [
+          "search_papers",
+          "query_trials",
+          "resolve_therapy"
+        ]
+      },
+      "outputs": {
+        "finish_reason": "tool_calls",
+        "text": "",
+        "tool_calls": [
+          {
+            "arguments": {
+              "query": "apnea-hypopnea index tirzepatide SURMOUNT-OSA",
+              "therapy": "tirzepatide",
+              "num_results": 5
+            },
+            "name": "search_papers"
+          }
+        ]
+      },
       "attributes": {
-        "mlflow.chat.tokenUsage": "{\"input_tokens\":1182,\"output_tokens\":92,\"total_tokens\":1274}",
+        "mlflow.chat.tokenUsage": {
+          "input_tokens": 1182,
+          "output_tokens": 92,
+          "total_tokens": 1274
+        },
         "mlflow.llm.model": "course_ops.gateway.chat"
       }
     },
@@ -68,7 +126,12 @@
         "model": "course_ops.gateway.chat",
         "max_tokens": "1500",
         "reasoning_effort": "low",
-        "mlflow.chat.tokenUsage": "{\"cache_read_input_tokens\":0,\"input_tokens\":1182,\"output_tokens\":92,\"total_tokens\":1274}",
+        "mlflow.chat.tokenUsage": {
+          "cache_read_input_tokens": 0,
+          "input_tokens": 1182,
+          "output_tokens": 92,
+          "total_tokens": 1274
+        },
         "tools": "[{\"function\":{\"description\":\"Find passages inside the open-access trial papers of the corpus (semaglutide, tirzepatide, liraglutide for obesity): reported results, endpoints, adverse events, methods, populations. Use it when the answer must come from what a paper says. Returns ranked passages with pmcid, title, year, section, the trials (nct_ids) and therapies the paper covers, a score and an excerpt. Not for counts, statuses, dates or sponsors of trials: use query_trials for those.\",\"name\":\"search_papers\",\"parameters\":{\"additionalProperties\":false,\"properties\":{\"nct_id\":{\"description\":\"Restrict to papers linked to one trial, e.g. NCT04184622.\",\"type\":\"string\"},\"num_results\":{\"description\":…",
         "mlflow.llm.model": "gpt-oss-120b-080525",
         "mlflow.chat.tools": "[{\"function\":{\"description\":\"Find passages inside the open-access trial papers of the corpus (semaglutide, tirzepatide, liraglutide for obesity): reported results, endpoints, adverse events, methods, populations. Use it when the answer must come from what a paper says. Returns ranked passages with pmcid, title, year, section, the trials (nct_ids) and therapies the paper covers, a score and an excerpt. Not for counts, statuses, dates or sponsors of trials: use query_trials for those.\",\"name\":\"search_papers\",\"parameters\":{\"additionalProperties\":false,\"properties\":{\"nct_id\":{\"description\":\"Restrict to papers linked to one trial, e.g. NCT04184622.\",\"type\":\"string\"},\"num_results\":{\"description\":…",
@@ -82,7 +145,11 @@
       "type": "TOOL",
       "status": "OK",
       "duration_ms": 3465.7,
-      "inputs": "{\"num_results\":5,\"query\":\"apnea-hypopnea index tirzepatide SURMOUNT-OSA\",\"therapy\":\"tirzepatide\"}",
+      "inputs": {
+        "num_results": 5,
+        "query": "apnea-hypopnea index tirzepatide SURMOUNT-OSA",
+        "therapy": "tirzepatide"
+      },
       "outputs": "{\"filters\":{\"therapy\":\"tirzepatide\"},\"note\":\"results are passages, several may come from one paper; cite by pmcid and check nct_ids match the trial asked about\",\"query\":\"apnea-hypopnea index tirzepatide SURMOUNT-OSA\",\"results\":[{\"chunk_id\":\"PMC12920140:section:0007\",\"journal\":\"Nat Med\",\"kind\":\"text\",\"nct_ids\":[\"NCT05412004\"],\"pmcid\":\"PMC12920140\",\"pub_year\":2026,\"score\":0.015877,\"section\":\"Abstract\",\"text\":\"Obstructive sleep apnea (OSA) is associated with obesity and cardiovascular risk. The SURMOUNT-OSA master protocol comprised two, 52-week, randomized, double-blind, placebo-controlled phase 3 studies (study 1 and study 2) and demonstrated a significant reduction of a number of cardiometa…",
       "attributes": {
         "result_chars": "5053"
@@ -95,7 +162,12 @@
       "type": "EMBEDDING",
       "status": "OK",
       "duration_ms": 603.2,
-      "inputs": "{\"input\":[\"apnea-hypopnea index tirzepatide SURMOUNT-OSA\"],\"model\":\"course_ops.gateway.embed\"}",
+      "inputs": {
+        "input": [
+          "apnea-hypopnea index tirzepatide SURMOUNT-OSA"
+        ],
+        "model": "course_ops.gateway.embed"
+      },
       "outputs": "{\"data\":[{\"embedding\":[0.73681640625,1.1689453125,0.435546875,0.10986328125,1.048828125,-0.1292724609375,0.00347137451171875,0.44384765625,0.54345703125,0.435546875,1.306640625,1.1494140625,-0.38134765625,0.16015625,0.82177734375,-0.2322998046875,-0.38134765625,0.015960693359375,0.27099609375,0.6826171875,0.57568359375,-0.09222412109375,-0.1446533203125,0.336669921875,0.8115234375,0.288818359375,0.0740966796875,-0.0280914306640625,-0.1353759765625,0.124755859375,-0.1793212890625,0.127197265625,-0.309814453125,-0.25390625,-0.8037109375,0.51611328125,-0.67041015625,-0.46484375,-0.423583984375,-0.1651611328125,0.56494140625,0.046722412109375,0.0291748046875,-0.22119140625,0.208984375,-0.216308…",
       "attributes": {
         "model": "course_ops.gateway.embed",
@@ -110,9 +182,26 @@
       "status": "OK",
       "duration_ms": 2287.4,
       "inputs": "{\"messages\":[{\"chars\":2078,\"role\":\"system\"},{\"chars\":75,\"preview\":\"What did SURMOUNT-OSA report for the apnea-hypopnea index with tirzepatide?\",\"role\":\"user\"},{\"chars\":216,\"preview\":\"The SURMOUNT-OSA paper in the corpus (NCT05412004) covers secondary cardiometabolic outcomes; the retrieved passages describe the trial and that the apnea-hypopnea index improved, but give no quantitative AHI change.\",\"role\":\"assistant\"},{\"chars\":76,\"preview\":\"And what was the corresponding result in the liraglutide sleep-apnoea trial?\",\"role\":\"user\"},{\"chars\":0,\"role\":\"assistant\",\"tool_calls\":[\"search_papers\"]},{\"chars\":5053,\"role\":\"tool\",\"tool_call_id\":\"call_e5db4f12-8ea3-4429-b1ed-b2cf1affbe3c\"}],\"model\":\"co…",
-      "outputs": "{\"finish_reason\":\"tool_calls\",\"text\":\"\",\"tool_calls\":[{\"arguments\":\"{\\n    \\\"query\\\": \\\"AHI change tirzepatide SURMOUNT-OSA\\\",\\n    \\\"therapy\\\": \\\"tirzepatide\\\",\\n    \\\"num_results\\\": 10\\n}\",\"name\":\"search_papers\"}]}",
+      "outputs": {
+        "finish_reason": "tool_calls",
+        "text": "",
+        "tool_calls": [
+          {
+            "arguments": {
+              "query": "AHI change tirzepatide SURMOUNT-OSA",
+              "therapy": "tirzepatide",
+              "num_results": 10
+            },
+            "name": "search_papers"
+          }
+        ]
+      },
       "attributes": {
-        "mlflow.chat.tokenUsage": "{\"input_tokens\":2538,\"output_tokens\":80,\"total_tokens\":2618}",
+        "mlflow.chat.tokenUsage": {
+          "input_tokens": 2538,
+          "output_tokens": 80,
+          "total_tokens": 2618
+        },
         "mlflow.llm.model": "course_ops.gateway.chat"
       }
     },
@@ -129,7 +218,12 @@
         "model": "course_ops.gateway.chat",
         "max_tokens": "1500",
         "reasoning_effort": "low",
-        "mlflow.chat.tokenUsage": "{\"cache_read_input_tokens\":32,\"input_tokens\":2538,\"output_tokens\":80,\"total_tokens\":2618}",
+        "mlflow.chat.tokenUsage": {
+          "cache_read_input_tokens": 32,
+          "input_tokens": 2538,
+          "output_tokens": 80,
+          "total_tokens": 2618
+        },
         "tools": "[{\"function\":{\"description\":\"Find passages inside the open-access trial papers of the corpus (semaglutide, tirzepatide, liraglutide for obesity): reported results, endpoints, adverse events, methods, populations. Use it when the answer must come from what a paper says. Returns ranked passages with pmcid, title, year, section, the trials (nct_ids) and therapies the paper covers, a score and an excerpt. Not for counts, statuses, dates or sponsors of trials: use query_trials for those.\",\"name\":\"search_papers\",\"parameters\":{\"additionalProperties\":false,\"properties\":{\"nct_id\":{\"description\":\"Restrict to papers linked to one trial, e.g. NCT04184622.\",\"type\":\"string\"},\"num_results\":{\"description\":…",
         "mlflow.llm.model": "gpt-oss-120b-080525",
         "mlflow.chat.tools": "[{\"function\":{\"description\":\"Find passages inside the open-access trial papers of the corpus (semaglutide, tirzepatide, liraglutide for obesity): reported results, endpoints, adverse events, methods, populations. Use it when the answer must come from what a paper says. Returns ranked passages with pmcid, title, year, section, the trials (nct_ids) and therapies the paper covers, a score and an excerpt. Not for counts, statuses, dates or sponsors of trials: use query_trials for those.\",\"name\":\"search_papers\",\"parameters\":{\"additionalProperties\":false,\"properties\":{\"nct_id\":{\"description\":\"Restrict to papers linked to one trial, e.g. NCT04184622.\",\"type\":\"string\"},\"num_results\":{\"description\":…",
@@ -143,7 +237,11 @@
       "type": "TOOL",
       "status": "OK",
       "duration_ms": 3373.6,
-      "inputs": "{\"num_results\":10,\"query\":\"AHI change tirzepatide SURMOUNT-OSA\",\"therapy\":\"tirzepatide\"}",
+      "inputs": {
+        "num_results": 10,
+        "query": "AHI change tirzepatide SURMOUNT-OSA",
+        "therapy": "tirzepatide"
+      },
       "outputs": "{\"filters\":{\"therapy\":\"tirzepatide\"},\"note\":\"results are passages, several may come from one paper; cite by pmcid and check nct_ids match the trial asked about\",\"query\":\"AHI change tirzepatide SURMOUNT-OSA\",\"results\":[{\"chunk_id\":\"PMC12920140:section:0009\",\"journal\":\"Nat Med\",\"kind\":\"text\",\"nct_ids\":[\"NCT05412004\"],\"pmcid\":\"PMC12920140\",\"pub_year\":2026,\"score\":0.016009,\"section\":\"Abstract\",\"text\":\"Despite advances in obesity pharmacotherapy, the obesity epidemic is predicted to continue to increase over time, leading to a rising prevalence of OSA8,9. Weight reduction in patients with OSA and obesity yields notable improvements in OSA severity measured by apnea– hypopnea index (AHI)9,10. Con…",
       "attributes": {
         "result_chars": "9829"
@@ -156,7 +254,12 @@
       "type": "EMBEDDING",
       "status": "OK",
       "duration_ms": 651.3,
-      "inputs": "{\"input\":[\"AHI change tirzepatide SURMOUNT-OSA\"],\"model\":\"course_ops.gateway.embed\"}",
+      "inputs": {
+        "input": [
+          "AHI change tirzepatide SURMOUNT-OSA"
+        ],
+        "model": "course_ops.gateway.embed"
+      },
       "outputs": "{\"data\":[{\"embedding\":[-0.11541748046875,-0.0012216567993164062,0.7587890625,0.389404296875,1.083984375,0.1292724609375,-0.3408203125,0.69970703125,0.6865234375,0.5263671875,0.66796875,1.138671875,-0.69091796875,0.65625,0.8720703125,-0.2568359375,0.1583251953125,-0.2303466796875,0.3740234375,0.890625,0.53857421875,0.102294921875,-1.109375,-0.8583984375,1.0146484375,1.380859375,0.34619140625,-0.1839599609375,-0.72216796875,0.1783447265625,0.99951171875,0.1912841796875,-1.7177734375,-0.1470947265625,-1.0107421875,0.66259765625,-0.38671875,0.454833984375,-0.235595703125,-0.1678466796875,0.86474609375,-0.30029296875,0.454833984375,-0.2034912109375,0.6611328125,0.405517578125,0.1947021484375,0.2…",
       "attributes": {
         "model": "course_ops.gateway.embed",
@@ -171,9 +274,26 @@
       "status": "OK",
       "duration_ms": 2031.5,
       "inputs": "{\"messages\":[{\"chars\":2078,\"role\":\"system\"},{\"chars\":75,\"preview\":\"What did SURMOUNT-OSA report for the apnea-hypopnea index with tirzepatide?\",\"role\":\"user\"},{\"chars\":216,\"preview\":\"The SURMOUNT-OSA paper in the corpus (NCT05412004) covers secondary cardiometabolic outcomes; the retrieved passages describe the trial and that the apnea-hypopnea index improved, but give no quantitative AHI change.\",\"role\":\"assistant\"},{\"chars\":76,\"preview\":\"And what was the corresponding result in the liraglutide sleep-apnoea trial?\",\"role\":\"user\"},{\"chars\":0,\"role\":\"assistant\",\"tool_calls\":[\"search_papers\"]},{\"chars\":5053,\"role\":\"tool\",\"tool_call_id\":\"call_e5db4f12-8ea3-4429-b1ed-b2cf1affbe3c\"},{\"chars\":0,\"…",
-      "outputs": "{\"finish_reason\":\"tool_calls\",\"text\":\"\",\"tool_calls\":[{\"arguments\":\"{\\n    \\\"query\\\": \\\"liraglutide sleep apnea apnea-hypopnea index obesity trial\\\",\\n    \\\"therapy\\\": \\\"liraglutide\\\",\\n    \\\"num_results\\\": 5\\n}\",\"name\":\"search_papers\"}]}",
+      "outputs": {
+        "finish_reason": "tool_calls",
+        "text": "",
+        "tool_calls": [
+          {
+            "arguments": {
+              "query": "liraglutide sleep apnea apnea-hypopnea index obesity trial",
+              "therapy": "liraglutide",
+              "num_results": 5
+            },
+            "name": "search_papers"
+          }
+        ]
+      },
       "attributes": {
-        "mlflow.chat.tokenUsage": "{\"input_tokens\":5225,\"output_tokens\":72,\"total_tokens\":5297}",
+        "mlflow.chat.tokenUsage": {
+          "input_tokens": 5225,
+          "output_tokens": 72,
+          "total_tokens": 5297
+        },
         "mlflow.llm.model": "course_ops.gateway.chat"
       }
     },
@@ -190,7 +310,12 @@
         "model": "course_ops.gateway.chat",
         "max_tokens": "1500",
         "reasoning_effort": "low",
-        "mlflow.chat.tokenUsage": "{\"cache_read_input_tokens\":1024,\"input_tokens\":5225,\"output_tokens\":72,\"total_tokens\":5297}",
+        "mlflow.chat.tokenUsage": {
+          "cache_read_input_tokens": 1024,
+          "input_tokens": 5225,
+          "output_tokens": 72,
+          "total_tokens": 5297
+        },
         "tools": "[{\"function\":{\"description\":\"Find passages inside the open-access trial papers of the corpus (semaglutide, tirzepatide, liraglutide for obesity): reported results, endpoints, adverse events, methods, populations. Use it when the answer must come from what a paper says. Returns ranked passages with pmcid, title, year, section, the trials (nct_ids) and therapies the paper covers, a score and an excerpt. Not for counts, statuses, dates or sponsors of trials: use query_trials for those.\",\"name\":\"search_papers\",\"parameters\":{\"additionalProperties\":false,\"properties\":{\"nct_id\":{\"description\":\"Restrict to papers linked to one trial, e.g. NCT04184622.\",\"type\":\"string\"},\"num_results\":{\"description\":…",
         "mlflow.llm.model": "gpt-oss-120b-080525",
         "mlflow.chat.tools": "[{\"function\":{\"description\":\"Find passages inside the open-access trial papers of the corpus (semaglutide, tirzepatide, liraglutide for obesity): reported results, endpoints, adverse events, methods, populations. Use it when the answer must come from what a paper says. Returns ranked passages with pmcid, title, year, section, the trials (nct_ids) and therapies the paper covers, a score and an excerpt. Not for counts, statuses, dates or sponsors of trials: use query_trials for those.\",\"name\":\"search_papers\",\"parameters\":{\"additionalProperties\":false,\"properties\":{\"nct_id\":{\"description\":\"Restrict to papers linked to one trial, e.g. NCT04184622.\",\"type\":\"string\"},\"num_results\":{\"description\":…",
@@ -204,7 +329,11 @@
       "type": "TOOL",
       "status": "OK",
       "duration_ms": 3654.3,
-      "inputs": "{\"num_results\":5,\"query\":\"liraglutide sleep apnea apnea-hypopnea index obesity trial\",\"therapy\":\"liraglutide\"}",
+      "inputs": {
+        "num_results": 5,
+        "query": "liraglutide sleep apnea apnea-hypopnea index obesity trial",
+        "therapy": "liraglutide"
+      },
       "outputs": "{\"filters\":{\"therapy\":\"liraglutide\"},\"note\":\"results are passages, several may come from one paper; cite by pmcid and check nct_ids match the trial asked about\",\"query\":\"liraglutide sleep apnea apnea-hypopnea index obesity trial\",\"results\":[{\"chunk_id\":\"PMC4973216:section:0001\",\"journal\":\"Int J Obes (Lond)\",\"kind\":\"text\",\"nct_ids\":[\"NCT01557166\"],\"pmcid\":\"PMC4973216\",\"pub_year\":2016,\"score\":0.016009,\"section\":\"Effect of liraglutide 3.0mg in individuals with obesity and moderate or severe obstructive sleep apnea: the SCALE Sleep Apnea randomized clinical trial\",\"text\":\"A Blackman1, GD Foster2, G Zammit3, R Rosenberg4, L Aronne5, T Wadden6, B Claudius7, CB Jensen7 and E Mignot8 on behalf of t…",
       "attributes": {
         "result_chars": "5548"
@@ -217,7 +346,12 @@
       "type": "EMBEDDING",
       "status": "OK",
       "duration_ms": 510.8,
-      "inputs": "{\"input\":[\"liraglutide sleep apnea apnea-hypopnea index obesity trial\"],\"model\":\"course_ops.gateway.embed\"}",
+      "inputs": {
+        "input": [
+          "liraglutide sleep apnea apnea-hypopnea index obesity trial"
+        ],
+        "model": "course_ops.gateway.embed"
+      },
       "outputs": "{\"data\":[{\"embedding\":[0.8330078125,0.03338623046875,0.66455078125,0.92431640625,0.7373046875,-0.1978759765625,0.373779296875,-0.176513671875,-0.034454345703125,0.56787109375,-0.362548828125,0.60205078125,-0.2069091796875,-0.319580078125,-0.166748046875,0.49560546875,-0.7021484375,0.072265625,0.56884765625,0.92236328125,-0.057586669921875,0.421875,-0.323974609375,0.2822265625,-0.99462890625,-0.319580078125,-0.2496337890625,0.21875,0.1190185546875,0.348388671875,-0.365234375,0.13671875,-0.6337890625,-0.70361328125,-0.716796875,0.3603515625,0.1798095703125,0.28857421875,0.294677734375,-0.399169921875,-0.5849609375,-0.117431640625,-0.38720703125,-0.64404296875,0.79296875,-0.353515625,0.0512390…",
       "attributes": {
         "model": "course_ops.gateway.embed",
@@ -232,9 +366,17 @@
       "status": "OK",
       "duration_ms": 2619.8,
       "inputs": "{\"messages\":[{\"chars\":2078,\"role\":\"system\"},{\"chars\":75,\"preview\":\"What did SURMOUNT-OSA report for the apnea-hypopnea index with tirzepatide?\",\"role\":\"user\"},{\"chars\":216,\"preview\":\"The SURMOUNT-OSA paper in the corpus (NCT05412004) covers secondary cardiometabolic outcomes; the retrieved passages describe the trial and that the apnea-hypopnea index improved, but give no quantitative AHI change.\",\"role\":\"assistant\"},{\"chars\":76,\"preview\":\"And what was the corresponding result in the liraglutide sleep-apnoea trial?\",\"role\":\"user\"},{\"chars\":0,\"role\":\"assistant\",\"tool_calls\":[\"search_papers\"]},{\"chars\":5053,\"role\":\"tool\",\"tool_call_id\":\"call_e5db4f12-8ea3-4429-b1ed-b2cf1affbe3c\"},{\"chars\":0,\"…",
-      "outputs": "{\"finish_reason\":\"stop\",\"text\":\"**SURMOUNT‑OSA (tirzepatide)** – The SURMOUNT‑OSA paper (NCT05412004) discusses the effect of tirzepatide on obstructive‑sleep‑apnea metrics, but the manuscript does not provide a numerical change in the apnea‑hypopnea index (AHI). The corpus therefore does not contain a reported AHI value for tirzepide in this trial. **SCALE Sleep‑Apnea (liraglutide)** – In the SCALE Sleep‑Apnea trial (NCT01557166), liraglutide 3.0 mg reduced the mean AHI by **≈ 12 events · h⁻¹** after 32 weeks compared with placebo【PMC4973216:section:0035】. This reduction was statistically significant and was accompanied by…\",\"tool_calls\":[]}",
+      "outputs": {
+        "finish_reason": "stop",
+        "text": "**SURMOUNT‑OSA (tirzepatide)** – The SURMOUNT‑OSA paper (NCT05412004) discusses the effect of tirzepatide on obstructive‑sleep‑apnea metrics, but the manuscript does not provide a numerical change in the apnea‑hypopnea index (AHI). The corpus therefore does not contain a reported AHI value for tirzepide in this trial. **SCALE Sleep‑Apnea (liraglutide)** – In the SCALE Sleep‑Apnea trial (NCT01557166), liraglutide 3.0 mg reduced the mean AHI by **≈ 12 events · h⁻¹** after 32 weeks compared with placebo【PMC4973216:section:0035】. This reduction was statistically significant and was accompanied by…",
+        "tool_calls": []
+      },
       "attributes": {
-        "mlflow.chat.tokenUsage": "{\"input_tokens\":6845,\"output_tokens\":262,\"total_tokens\":7107}",
+        "mlflow.chat.tokenUsage": {
+          "input_tokens": 6845,
+          "output_tokens": 262,
+          "total_tokens": 7107
+        },
         "mlflow.llm.model": "course_ops.gateway.chat"
       }
     },
@@ -251,7 +393,12 @@
         "model": "course_ops.gateway.chat",
         "max_tokens": "1500",
         "reasoning_effort": "low",
-        "mlflow.chat.tokenUsage": "{\"cache_read_input_tokens\":1056,\"input_tokens\":6845,\"output_tokens\":262,\"total_tokens\":7107}",
+        "mlflow.chat.tokenUsage": {
+          "cache_read_input_tokens": 1056,
+          "input_tokens": 6845,
+          "output_tokens": 262,
+          "total_tokens": 7107
+        },
         "tools": "[{\"function\":{\"description\":\"Find passages inside the open-access trial papers of the corpus (semaglutide, tirzepatide, liraglutide for obesity): reported results, endpoints, adverse events, methods, populations. Use it when the answer must come from what a paper says. Returns ranked passages with pmcid, title, year, section, the trials (nct_ids) and therapies the paper covers, a score and an excerpt. Not for counts, statuses, dates or sponsors of trials: use query_trials for those.\",\"name\":\"search_papers\",\"parameters\":{\"additionalProperties\":false,\"properties\":{\"nct_id\":{\"description\":\"Restrict to papers linked to one trial, e.g. NCT04184622.\",\"type\":\"string\"},\"num_results\":{\"description\":…",
         "mlflow.llm.model": "gpt-oss-120b-080525",
         "mlflow.chat.tools": "[{\"function\":{\"description\":\"Find passages inside the open-access trial papers of the corpus (semaglutide, tirzepatide, liraglutide for obesity): reported results, endpoints, adverse events, methods, populations. Use it when the answer must come from what a paper says. Returns ranked passages with pmcid, title, year, section, the trials (nct_ids) and therapies the paper covers, a score and an excerpt. Not for counts, statuses, dates or sponsors of trials: use query_trials for those.\",\"name\":\"search_papers\",\"parameters\":{\"additionalProperties\":false,\"properties\":{\"nct_id\":{\"description\":\"Restrict to papers linked to one trial, e.g. NCT04184622.\",\"type\":\"string\"},\"num_results\":{\"description\":…",
@@ -265,8 +412,14 @@
       "type": "MEMORY",
       "status": "OK",
       "duration_ms": 1435.2,
-      "inputs": "{\"messages\":8,\"session_id\":\"eval-D5-a5622c3a\",\"turn_id\":\"eval-D5-c5d9caf7\"}",
-      "outputs": "{\"rows_written\":2}",
+      "inputs": {
+        "messages": 8,
+        "session_id": "eval-D5-a5622c3a",
+        "turn_id": "eval-D5-c5d9caf7"
+      },
+      "outputs": {
+        "rows_written": 2
+      },
       "attributes": {}
     }
   ]

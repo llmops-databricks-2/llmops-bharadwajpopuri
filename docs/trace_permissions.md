@@ -26,9 +26,9 @@ Tables: `llmops_otel_spans`, `llmops_otel_logs`, `llmops_otel_metrics`, `llmops_
 
 Two things the table does not decide. Workspace administrators: with Unity Catalog storage, a workspace-admin role does not by itself give access to these tables, but ownership, group membership and inherited grants can, so the effective privileges are what to check (the notebook lists the direct grants; `SHOW GRANTS ON TABLE ...` shows the rest). And the service principal for a pull request's own pipeline, which arrives with the deployment lecture.
 
-## State on the day this was written (dev)
+## State on 2026-11-18 (dev)
 
-Recorded by `notebooks/tracing_evaluation.py` in part A of [tracing_evaluation_log.md](tracing_evaluation_log.md): the objects found under the prefix and the privileges granted directly on each. In the lecture's own workspace the service principal held `ALL PRIVILEGES` without the explicit `SELECT` and `MODIFY`; whether mine does is what part A shows.
+Recorded by `notebooks/tracing_evaluation.py` in part A of [tracing_evaluation_log.md](tracing_evaluation_log.md). On each of the four tables: I hold `SELECT` and `MODIFY`; the deployment service principal holds `SELECT` only. On the two views: no direct grant to anyone. So the intended state above is not yet the actual one: the service principal can read spans but cannot write them, and a deployed agent would lose its traces. Nothing was granted in this homework; the statements below are the change to make before the agent first runs as that identity.
 
 ## Granting the trace writer its access
 
@@ -57,6 +57,8 @@ Chosen in `evidence_curator.agent` and `evidence_curator.tracing`, so that what 
 | `model_call` (CHAT_MODEL) | model, tools offered, per message its role, size and a 240-character preview of user and assistant text; the tool calls requested, a 600-character preview of the text; token usage when the gateway returns it | the system prompt and the tool results a call was given (they are on the tool spans, once) |
 | tool spans (TOOL) | the arguments and the result the model was given (passages are cut to 600 characters by the tool itself) | anything the tool fetched and did not return |
 | `memory_load`, `memory_save` (MEMORY) | session ID, message count and roles, rows written | the history text (it is in the earlier turns' traces) and the memory owner |
+
+One exception found on 2026-11-18: `mlflow.genai.evaluate` turns on MLflow's auto tracing of the OpenAI client, which added `Completions` and `Embeddings` spans holding the full prompt and the query vector to the traces made during evaluation. The notebook now disables that before evaluating, so evaluation traces follow the same table.
 
 No credential reaches a span: the gateway client adds its token per request inside the HTTP layer, and Lakebase credentials are minted inside the connector. The corpus is open-access papers and public registry records; the sensitive part of a trace is the question.
 

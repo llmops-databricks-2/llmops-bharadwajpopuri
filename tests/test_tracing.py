@@ -283,3 +283,13 @@ def test_sanitize_masks_identities_and_bounds_values(trace_store: str) -> None:
     assert len(passage_text) <= tracing.SANITIZED_VALUE_CHARS and passage_text.endswith("…")
     rows = tracing.span_rows(shared)
     assert rows[0][0] == "evidence_curator.chat" and rows[2][0].endswith("└ search_papers") and rows[2][1] == "TOOL"
+
+
+def test_sanitize_reads_json_text_as_structure_and_collapses_vectors() -> None:
+    """Unity Catalog returns span values as JSON text; they are bounded field by field, and an embedding is a count."""
+    stored = json.dumps({"query": "x", "results": [{"pmcid": "PMC1", "text": "t" * 2000}], "embedding": [0.5] * 1024})
+    shared = tracing._sanitized(stored, 100)
+    assert shared["query"] == "x" and shared["embedding"] == "[1024 numbers]"
+    assert shared["results"][0]["pmcid"] == "PMC1" and len(shared["results"][0]["text"]) == 100
+    assert tracing._sanitized("{not json", 100) == "{not json"
+    assert tracing._sanitized([1, 2, 3], 100) == [1, 2, 3]  # a short list of numbers is kept

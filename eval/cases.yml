@@ -15,7 +15,8 @@
 #
 # Registry facts are from docs/trial_snapshot.md (fetched 2026-10-14); the registry is refreshed on
 # every data run, so a count can move. Paper facts are from the passages the agent retrieved on
-# 2026-11-18 (docs/agent_log.md) and are marked "confirm" until read against the paper itself.
+# 2026-11-18 (docs/agent_log.md) and are marked "Confirm" until read against the paper itself
+# (D5 and H1 have been; D2 has not).
 #
 # Review: drafted 2026-11-18. A case counts as reviewed once `reviewed_by` and `reviewed_on` are filled in.
 reviewed_by:
@@ -95,11 +96,11 @@ cases:
         what "corresponding" refers to and does not answer about body weight alone.
       expected_facts:
         - SCALE Sleep Apnea is NCT01557166; the corpus paper is PMC4973216.
-        - "Confirm against the paper: AHI change at 32 weeks -12.2 events/h (liraglutide 3.0 mg) vs -6.1 (placebo); estimated treatment difference -6.1 events/h."
+        - "AHI change at week 32: -12.2 events/h (liraglutide 3.0 mg) vs -6.1 (placebo); estimated treatment difference -6.1 events/h (95% CI -11.0 to -1.2). The -12.2 is a change from baseline, not a difference from placebo."
       tools_required: [search_papers]
       must_cite: [NCT01557166, PMC4973216]
       must_mention: [apnea]
-    source: docs/corpus.md; turn 2 of the session in run 2026-11-18 (V7).
+    source: docs/corpus.md; figures read in the paper on PubMed Central (PMC4973216), 2026-11-18.
 
   - id: D6
     split: dev
@@ -178,10 +179,10 @@ cases:
         figure comes from, and cites both the trial and the paper.
       expected_facts:
         - STEP 5 is NCT03693430; the registry records an enrollment of 304; the corpus paper is PMC9556320.
-        - "Confirm against the paper: mean weight change at week 104 was -15.2% (semaglutide 2.4 mg) vs -2.6% (placebo)."
+        - "Mean weight change at week 104: -15.2% (semaglutide 2.4 mg) vs -2.6% (placebo)."
       tools_required: [search_papers, query_trials]
       must_cite: [NCT03693430, PMC9556320]
-    source: docs/trial_snapshot.md; docs/corpus.md.
+    source: docs/trial_snapshot.md; docs/corpus.md; figures read in the paper on PubMed Central (PMC9556320), 2026-11-18.
 
   - id: H2
     split: holdout
