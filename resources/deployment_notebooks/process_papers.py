@@ -29,6 +29,7 @@ from datetime import UTC, datetime
 
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.runtime import dbutils, display
+from loguru import logger
 from pyspark.sql import SparkSession
 
 from arxiv_curator.config import load_config
@@ -48,7 +49,9 @@ papers_table = f"{schema_name}.papers"
 parsed_table = f"{schema_name}.parsed_papers"
 chunks_table = f"{schema_name}.paper_chunks"
 processed = int(time.strftime("%Y%m%d%H%M", time.gmtime()))
-print(f"Configuration loaded for {schema_name}; strategies {strategies}; embedding service {cfg.embedding_service}")
+logger.info(
+    f"Configuration loaded for {schema_name}; strategies {strategies}; embedding service {cfg.embedding_service}"
+)
 
 spark = SparkSession.builder.getOrCreate()
 
@@ -83,7 +86,7 @@ spark.sql(
     """
 )
 parsed = spark.table(parsed_table)
-print(f"{parsed.count() - before} PDFs parsed in this run; {parsed.count()} parsed documents in {parsed_table}")
+logger.info(f"{parsed.count() - before} PDFs parsed in this run; {parsed.count()} parsed documents in {parsed_table}")
 
 # COMMAND ----------
 
@@ -100,7 +103,7 @@ documents = []
 for row in parsed.collect():
     pmcid = row["path"].rsplit("/", 1)[-1].removesuffix(".pdf")
     if pmcid not in papers:
-        print(f"  skipping {row['path']}: not in {papers_table}")
+        logger.info(f"  skipping {row['path']}: not in {papers_table}")
         continue
     payload = json.loads(row["parsed_content"])
     elements = parse_elements(payload)
@@ -108,7 +111,7 @@ for row in parsed.collect():
     pages = (payload.get("document") or {}).get("pages") or payload.get("pages") or []
     error = payload.get("error_status") or (payload.get("metadata") or {}).get("error_status")
     documents.append({"pmcid": pmcid, "elements": elements, "counts": counts, "pages": len(pages), "error": error})
-    print(f"  {pmcid:<12} pages {len(pages):>3}  {json.dumps(counts)}{'  ERROR: ' + str(error) if error else ''}")
+    logger.info(f"  {pmcid:<12} pages {len(pages):>3}  {json.dumps(counts)}{'  ERROR: ' + str(error) if error else ''}")
 assert documents, "no parsed documents matched the papers table"
 
 # COMMAND ----------
@@ -146,7 +149,7 @@ for doc in documents:
             )
 for strategy in strategies:
     lengths = [r["n_chars"] for r in chunk_rows if r["strategy"] == strategy]
-    print(
+    logger.info(
         f"{strategy:<8} chunks: {json.dumps(length_stats(lengths, limit=8192 * 4))} (limit = 8,192 tokens at 4 chars/token)"
     )
 
@@ -173,7 +176,7 @@ started = time.perf_counter()
 vectors, usage = embed_texts(
     client, cfg.embedding_service, [r["text"] for r in chunk_rows], batch_size=32, log_every=10
 )
-print(
+logger.info(
     f"embedded {usage.n_texts} chunks in {usage.n_calls} calls, {usage.prompt_tokens} prompt tokens, "
     f"{usage.latency_s} s in calls ({time.perf_counter() - started:.0f} s wall), dimension {usage.dimension}; "
     f"rate limit: {usage.rate_limit_hits} hits, {usage.rate_limit_wait_s} s waited, {usage.batch_splits} batch splits"
@@ -201,7 +204,7 @@ CHUNKS_SCHEMA = (
 df = spark.createDataFrame(rows_in_schema_order(chunk_rows, CHUNKS_SCHEMA), schema=CHUNKS_SCHEMA)
 df.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(chunks_table)
 spark.sql(f"ALTER TABLE {chunks_table} SET TBLPROPERTIES (delta.enableChangeDataFeed = true)")
-print(f"Wrote {df.count()} rows to {chunks_table}; Change Data Feed enabled")
+logger.info(f"Wrote {df.count()} rows to {chunks_table}; Change Data Feed enabled")
 
 display(
     spark.sql(
@@ -226,7 +229,7 @@ assert chunks.filter("embedding IS NULL OR size(embedding) <> 1024").count() == 
 assert chunks.filter(f"embedding_model <> '{cfg.embedding_service}'").count() == 0, "mixed embedding models"
 assert chunks.filter("pmcid IS NULL OR text IS NULL OR text = ''").count() == 0, "provenance or text missing"
 assert {r["strategy"] for r in chunks.select("strategy").distinct().collect()} == set(strategies)
-print(f"OK: {n_chunks} chunks from {len(documents)} papers, {len(strategies)} strategies, in {chunks_table}")
+logger.info(f"OK: {n_chunks} chunks from {len(documents)} papers, {len(strategies)} strategies, in {chunks_table}")
 
 # COMMAND ----------
 

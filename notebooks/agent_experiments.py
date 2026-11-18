@@ -26,29 +26,26 @@
 
 import json
 import os
-import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
 import nest_asyncio
 from databricks.sdk import WorkspaceClient
+from loguru import logger
 
-ROOT = Path.cwd().resolve()
-if not (ROOT / "project_config.yml").exists():
-    ROOT = ROOT.parent
-if str(ROOT / "src") not in sys.path:
-    sys.path.insert(0, str(ROOT / "src"))
+from arxiv_curator.config import load_config
+from evidence_curator.agent import AgentResponse, EvidenceCuratorAgent, citations_in, rag_answer
+from evidence_curator.gateway import gateway_client
+from evidence_curator.lakebase import LakebaseConnector
+from evidence_curator.mcp_tools import GenieSpace
+from evidence_curator.memory import LakebaseMemory
+from evidence_curator.reporting import preserve_observations
+from evidence_curator.tools import ToolRegistry, resolve_therapy_tool, search_papers_tool
+from evidence_curator.vector_store import LakebaseChunkStore
 
-from arxiv_curator.config import load_config  # noqa: E402
-from evidence_curator.agent import AgentResponse, EvidenceCuratorAgent, citations_in, rag_answer  # noqa: E402
-from evidence_curator.gateway import gateway_client  # noqa: E402
-from evidence_curator.lakebase import LakebaseConnector  # noqa: E402
-from evidence_curator.mcp_tools import GenieSpace  # noqa: E402
-from evidence_curator.memory import LakebaseMemory  # noqa: E402
-from evidence_curator.reporting import preserve_observations  # noqa: E402
-from evidence_curator.tools import ToolRegistry, resolve_therapy_tool, search_papers_tool  # noqa: E402
-from evidence_curator.vector_store import LakebaseChunkStore  # noqa: E402
+# The docs folder, from the repo root (local run) or from notebooks/ (a job run).
+DOCS = Path("docs") if Path("docs").is_dir() else Path("../docs")
 
 
 def parameter(name: str, default: str = "") -> str:
@@ -90,7 +87,7 @@ def calls_cell(response: AgentResponse) -> str:
 
 def record(label: str, response: AgentResponse) -> None:
     """Print a turn and add it to the log table."""
-    print(
+    logger.info(
         f"\n=== {label}\n{response.answer}\n-- {response.finish_reason}, {response.iterations} model calls, tools: {calls_cell(response)}, "
         f"{response.latency_s}s, {response.prompt_tokens}+{response.completion_tokens} tokens, citations {response.citations}"
     )
@@ -128,7 +125,7 @@ def new_agent(**kwargs: int) -> EvidenceCuratorAgent:
 
 
 started_at = datetime.now(UTC)
-print(
+logger.info(
     f"env={env} as {me}; model={cfg.llm_endpoint}; tools={registry.names()}; memory={memory_schema}.session_messages (owner {memory.owner})"
 )
 md(
@@ -225,7 +222,7 @@ for label, question in comparison:
     rag_text, _evidence = rag_answer(client, cfg.llm_endpoint, registry, question)
     rag_citations = citations_in(rag_text)
     agent_response = responses[label]
-    print(f"\n=== workflow: {label}\n{rag_text}")
+    logger.info(f"\n=== workflow: {label}\n{rag_text}")
     md(
         f"| {label} | 1 (always) | {', '.join(rag_citations) or '—'} | {cell(rag_text, 300)} | "
         f"{cell(calls_cell(agent_response), 160)} | {', '.join(agent_response.citations) or '—'} | {cell(agent_response.answer, 300)} |"
@@ -269,7 +266,7 @@ other_owner = LakebaseMemory(
 )
 seen_by_other = other_owner.load_messages(session_id)
 resaved = memory_again.save_turn(session_id, turn1.turn_id, turn1.messages)
-print(
+logger.info(
     f"\nstored for {session_id}: {len(stored)} messages {[m['role'] for m in stored]}; other owner sees {len(seen_by_other)}; re-saving turn 1 wrote {resaved} rows"
 )
 md(
@@ -288,11 +285,11 @@ assert turn2.history_loaded == 2 and fresh.history_loaded == 0
 
 # COMMAND ----------
 
-LOG = ROOT / "docs" / "agent_log.md"
+LOG = DOCS / "agent_log.md"
 observations = preserve_observations(
     LOG,
     "_Filled in after the run: where the model chose well or badly, what the controlled failures looked like, what the follow-up resolved from history, and the cost of the full path._",
 )
 md("## Observations", "", observations, "")
 LOG.write_text("\n".join(log) + "\n")
-print(f"\nwrote {LOG}")
+logger.info(f"\nwrote {LOG}")

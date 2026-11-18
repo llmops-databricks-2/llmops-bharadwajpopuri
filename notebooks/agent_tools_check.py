@@ -30,7 +30,6 @@
 
 import json
 import os
-import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -38,18 +37,16 @@ from typing import Any
 
 import nest_asyncio
 from databricks.sdk import WorkspaceClient
+from loguru import logger
 
-ROOT = Path.cwd().resolve()
-if not (ROOT / "project_config.yml").exists():
-    ROOT = ROOT.parent
-if str(ROOT / "src") not in sys.path:
-    sys.path.insert(0, str(ROOT / "src"))
+from arxiv_curator.config import load_config
+from evidence_curator.mcp_tools import GenieSpace, genie_server_url
+from evidence_curator.reporting import preserve_observations
+from evidence_curator.tools import ToolRegistry, resolve_therapy_tool, search_papers_tool
+from evidence_curator.vector_store import LakebaseChunkStore
 
-from arxiv_curator.config import load_config  # noqa: E402
-from evidence_curator.mcp_tools import GenieSpace, genie_server_url  # noqa: E402
-from evidence_curator.reporting import preserve_observations  # noqa: E402
-from evidence_curator.tools import ToolRegistry, resolve_therapy_tool, search_papers_tool  # noqa: E402
-from evidence_curator.vector_store import LakebaseChunkStore  # noqa: E402
+# The docs folder, from the repo root (local run) or from notebooks/ (a job run).
+DOCS = Path("docs") if Path("docs").is_dir() else Path("../docs")
 
 
 def parameter(name: str, default: str = "") -> str:
@@ -82,7 +79,7 @@ def show(label: str, payload: str, keep: int = 1200) -> dict[str, Any]:
     """Print a tool result compactly and return it parsed."""
     data = json.loads(payload)
     text = json.dumps(data, ensure_ascii=False)
-    print(f"\n--- {label}\n{text if len(text) <= keep else text[:keep] + ' …'}")
+    logger.info(f"\n--- {label}\n{text if len(text) <= keep else text[:keep] + ' …'}")
     return data
 
 
@@ -93,7 +90,7 @@ w = WorkspaceClient()
 genie_space_id = parameter("genie_space_id", cfg.genie_space_id or "")
 me = w.current_user.me().user_name
 started_at = datetime.now(UTC)
-print(
+logger.info(
     f"env={env} as {me}; chat={cfg.llm_endpoint}; lakebase={cfg.lakebase_instance}; genie_space_id={genie_space_id or '(none)'}"
 )
 md(
@@ -134,7 +131,7 @@ assert json.loads(resolve.exec_fn(name="Placebo"))["matched"] is False
 
 store = LakebaseChunkStore(cfg, workspace=w)
 search = search_papers_tool(store)
-print(f"store: {store.synced_table_id} via {store.project_name}")
+logger.info(f"store: {store.synced_table_id} via {store.project_name}")
 md(
     "## 2. `search_papers`",
     "",
@@ -187,7 +184,7 @@ for label, kwargs in checks:
         "| --- | --- | --- | --- | --- | --- |",
     ]
     for hit in out["results"]:
-        print(
+        logger.info(
             f"    {hit['score']:.4f}  {hit['pmcid']}  {hit['pub_year']}  {hit['nct_ids']}  {hit['section']!s:.30}  {hit['text'][:90]}…"
         )
         hits_log.append(
@@ -207,7 +204,7 @@ assert all("tirzepatide" in hit["therapies"] for hit in v2["results"]), "therapy
 assert any("NCT04844918" in hit["nct_ids"] for hit in v2["results"]), "SURMOUNT-J (NCT04844918) not in the top 3"
 v5 = json.loads(search.exec_fn(query="oral semaglutide 50 mg OASIS 1 trial weight loss results", num_results=3))
 oasis_mentioned = any("OASIS" in hit["text"] for hit in v5["results"])
-print("\nV5 entity check: does any returned passage mention OASIS?", oasis_mentioned)
+logger.info(f"V5 entity check: does any returned passage mention OASIS? {oasis_mentioned}")
 md(
     f"V5 entity check: a returned passage mentions OASIS — **{oasis_mentioned}**. The search returns the nearest "
     f"semaglutide passages (top score {v5['results'][0]['score'] if v5['results'] else 'n/a'}) for a trial the corpus "
@@ -224,8 +221,8 @@ md(
 # COMMAND ----------
 
 registry = ToolRegistry().add(search, resolve)
-print("tools:", registry.names())
-print(json.dumps(registry.specs(), indent=1)[:1500], "…")
+logger.info(f"tools: {registry.names()}")
+logger.info(json.dumps(registry.specs(), indent=1)[:1500] + " …")
 md("## 3. The registry gate", "", "| Request | Result |", "| --- | --- |")
 for label, name, arguments in [
     ("unknown tool", "delete_everything", "{}"),
@@ -262,13 +259,13 @@ def genie_row(label: str, result: dict[str, Any], seconds: float) -> None:
 
 
 if not genie_space_id:
-    print(
+    logger.info(
         "no genie_space_id: deploy the bundle and pass the space ID (job parameter or GENIE_SPACE_ID); skipping 4 and 5"
     )
     md("## 4. `query_trials` (Genie through MCP)", "", "_Skipped: no Genie space ID was passed._", "")
 else:
     genie = GenieSpace(workspace=w, space_id=genie_space_id)
-    print("server:", genie_server_url(w, genie_space_id))
+    logger.info(f"server: {genie_server_url(w, genie_space_id)}")
     md(
         "## 4. `query_trials` (Genie through MCP)",
         "",
@@ -276,7 +273,7 @@ else:
         "",
     )
     for tool in genie.discover():
-        print(f"\n{tool.name}: {tool.description}\n  inputSchema: {json.dumps(tool.inputSchema)}")
+        logger.info(f"\n{tool.name}: {tool.description}\n  inputSchema: {json.dumps(tool.inputSchema)}")
         md(f"- `{tool.name}` — {cell(tool.description or '', 200)}; input schema `{cell(tool.inputSchema, 300)}`")
     md("", "| Question | Seconds | Status | Answer | SQL | Rows |", "| --- | --- | --- | --- | --- | --- |")
     query_trials = genie.query_trials_tool()
@@ -291,7 +288,7 @@ else:
         keep=3000,
     )
     genie_row("V3 phase 3 per therapy, with posted results", v3, time.perf_counter() - started)
-    print(f"  status={v3.get('status')}, polls={v3.get('polls')}, sql={v3.get('sql')}, rows={v3.get('rows')}")
+    logger.info(f"  status={v3.get('status')}, polls={v3.get('polls')}, sql={v3.get('sql')}, rows={v3.get('rows')}")
 
     if v3.get("conversation_id"):
         started = time.perf_counter()
@@ -330,22 +327,22 @@ else:
 
 if genie_space_id:
     space = w.genie.get_space(space_id=genie_space_id)
-    print(f"space {space.space_id}: title={space.title!r} warehouse={space.warehouse_id}")
+    logger.info(f"space {space.space_id}: title={space.title!r} warehouse={space.warehouse_id}")
     started = time.perf_counter()
     conversation = w.genie.start_conversation_and_wait(
         space_id=genie_space_id, content="Which trials compare two therapies head to head?"
     )
     seconds = time.perf_counter() - started
     message = conversation.as_dict()
-    print(f"  {seconds:.1f} s, status={message.get('status')}")
+    logger.info(f"  {seconds:.1f} s, status={message.get('status')}")
     sdk_sql, sdk_text = "", ""
     for attachment in message.get("attachments", []):
         if "query" in attachment:
             sdk_sql = attachment["query"].get("query", "")
-            print("  sql:", sdk_sql)
+            logger.info(f"  sql: {sdk_sql}")
         if "text" in attachment:
             sdk_text = attachment["text"].get("content", "")
-            print("  text:", sdk_text)
+            logger.info(f"  text: {sdk_text}")
     md(
         "## 5. The same space through the SDK",
         "",
@@ -357,11 +354,11 @@ if genie_space_id:
 
 # COMMAND ----------
 
-LOG = ROOT / "docs" / "agent_tools_log.md"
+LOG = DOCS / "agent_tools_log.md"
 observations = preserve_observations(
     LOG,
     "_Filled in after the run: what the discovered Genie schema looked like, where a tool misbehaved, what the search returned for the out-of-corpus question._",
 )
 md("## Observations", "", observations, "")
 LOG.write_text("\n".join(log) + "\n")
-print(f"\nwrote {LOG}\nDone: tools checked directly, before any model chooses them.")
+logger.info(f"\nwrote {LOG}\nDone: tools checked directly, before any model chooses them.")

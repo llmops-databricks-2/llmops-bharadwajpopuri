@@ -64,6 +64,5 @@ mlartifacts/
 *.tmp
 *.bak
 
-# Run captures and recorded service responses stay on the machine that made them (review of PR #2)
+# Run captures stay on the machine that made them (review of PR #2); tests build their own inputs
 docs/evidence/
-tests/fixtures/

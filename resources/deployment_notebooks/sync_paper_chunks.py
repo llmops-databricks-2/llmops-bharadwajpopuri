@@ -30,6 +30,7 @@ import json
 
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.runtime import dbutils
+from loguru import logger
 from pyspark.sql import SparkSession
 
 from arxiv_curator.config import load_config
@@ -42,7 +43,7 @@ cfg = load_config("../../project_config.yml", env=env)
 spark = SparkSession.builder.getOrCreate()
 w = WorkspaceClient()
 store = LakebaseChunkStore(cfg, workspace=w)
-print(f"Source {store.source_table_full_name} → synced table {store.synced_table_id} in {store.project_name}")
+logger.info(f"Source {store.source_table_full_name} → synced table {store.synced_table_id} in {store.project_name}")
 
 # COMMAND ----------
 
@@ -61,8 +62,8 @@ properties = {r["key"]: r["value"] for r in spark.sql(f"SHOW TBLPROPERTIES {stor
 if properties.get("delta.enableChangeDataFeed") != "true":
     # A table copied between workspaces can arrive without the property; the sync pipeline reads the feed.
     spark.sql(f"ALTER TABLE {store.source_table_full_name} SET TBLPROPERTIES ('delta.enableChangeDataFeed' = 'true')")
-    print("Change Data Feed was off on the source table: enabled it")
-print(f"source OK: {n_source} rows, unique ids, vectors present, Change Data Feed on")
+    logger.info("Change Data Feed was off on the source table: enabled it")
+logger.info(f"source OK: {n_source} rows, unique ids, vectors present, Change Data Feed on")
 
 # COMMAND ----------
 
@@ -72,15 +73,15 @@ print(f"source OK: {n_source} rows, unique ids, vectors present, Change Data Fee
 # COMMAND ----------
 
 endpoint_name, host = store.resolve_endpoint()
-print(f"branch {store.branch_name}; endpoint {endpoint_name}; database {store.database}")
+logger.info(f"branch {store.branch_name}; endpoint {endpoint_name}; database {store.database}")
 store.ensure_extension()
-print("pgvector extension present")
+logger.info("pgvector extension present")
 
 existing = store.get_synced_table()
-print("synced table exists" if existing else "synced table missing: creating it")
+logger.info("synced table exists" if existing else "synced table missing: creating it")
 table = store.create_or_update(timeout_s=1800)
 status = table.status
-print(
+logger.info(
     json.dumps(
         {
             "name": table.name,
@@ -103,7 +104,7 @@ print(
 
 index_names = store.ensure_indexes(hnsw=True)
 report = store.inspect()
-print(json.dumps(report, indent=2))
+logger.info(json.dumps(report, indent=2))
 
 assert report["row_count"] == n_source, f"destination has {report['row_count']} rows, source {n_source}"
 assert report["null_vectors"] == 0, "null vectors in the destination"
@@ -113,7 +114,7 @@ assert report["embedding_type"] == "vector", (
 assert report["embedding_dims"] == 1024, f"vector dimension {report['embedding_dims']}"
 present = {index["name"] for index in report["indexes"]}
 assert set(index_names) <= present, f"indexes missing: {set(index_names) - present}"
-print(f"OK: {report['table']} holds {report['row_count']} rows as vector(1024) with indexes {sorted(present)}")
+logger.info(f"OK: {report['table']} holds {report['row_count']} rows as vector(1024) with indexes {sorted(present)}")
 
 # COMMAND ----------
 
@@ -125,7 +126,7 @@ print(f"OK: {report['table']} holds {report['row_count']} rows as vector(1024) w
 for row in store.search(
     "weight regain after stopping treatment", num_results=3, filters=SearchFilters(strategy="section")
 ):
-    print(f"{row['score']:.3f}  {row['id']:<32} {row['section'] or '':<30} {row['text'][:90]}")
+    logger.info(f"{row['score']:.3f}  {row['id']:<32} {row['section'] or '':<30} {row['text'][:90]}")
 
 # COMMAND ----------
 

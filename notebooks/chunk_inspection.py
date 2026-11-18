@@ -27,23 +27,17 @@ import json
 import os
 import random
 import re
-import sys
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pandas as pd
 from databricks.sdk import WorkspaceClient
+from loguru import logger
 from pyspark.sql import SparkSession
 
-ROOT = Path.cwd().resolve()
-if not (ROOT / "project_config.yml").exists():
-    ROOT = ROOT.parent
-if str(ROOT / "src") not in sys.path:
-    sys.path.insert(0, str(ROOT / "src"))
-
-from arxiv_curator.config import load_config  # noqa: E402
-from evidence_curator.chunking import (  # noqa: E402
+from arxiv_curator.config import load_config
+from evidence_curator.chunking import (
     BASELINE,
     SECTIONS,
     element_type_counts,
@@ -51,8 +45,11 @@ from evidence_curator.chunking import (  # noqa: E402
     length_stats,
     parse_elements,
 )
-from evidence_curator.gateway import count_tokens, gateway_client  # noqa: E402
-from evidence_curator.reporting import preserve_observations  # noqa: E402
+from evidence_curator.gateway import count_tokens, gateway_client
+from evidence_curator.reporting import preserve_observations
+
+# The docs folder, from the repo root (local run) or from notebooks/ (a job run).
+DOCS = Path("docs") if Path("docs").is_dir() else Path("../docs")
 
 cfg = load_config("project_config.yml", env="dev")
 schema_name = cfg.full_schema_name
@@ -64,7 +61,7 @@ else:  # VS Code: Databricks Connect on serverless, authenticated by the OAuth p
     spark = DatabricksSession.builder.serverless(True, usage_policy_id=cfg.usage_policy_id).getOrCreate()
 w = WorkspaceClient()
 client = gateway_client(w)
-print(f"{schema_name} as {w.current_user.me().user_name}; embedding service {cfg.embedding_service}")
+logger.info(f"{schema_name} as {w.current_user.me().user_name}; embedding service {cfg.embedding_service}")
 
 GTE_WINDOW = 8192  # tokens, databricks-gte-large-en (lecture table); verified below
 report: list[str] = [
@@ -84,7 +81,7 @@ papers = (
     .orderBy("therapies", "pub_year", "pmcid")
     .toPandas()
 )
-print(papers.to_string(max_colwidth=60))
+logger.info(papers.to_string(max_colwidth=60))
 corpus_lines = [
     "# The paper corpus\n",
     f"{len(papers)} open-access papers from PubMed Central, selected by `evidence_curator.papers` from the publication "
@@ -101,7 +98,7 @@ for row in papers.itertuples():
     )
 covered = sorted({n for ncts in papers.nct_ids for n in ncts.split(",")})
 corpus_lines.append(f"\nTrials with at least one paper in the corpus: {len(covered)} of 30.\n")
-(ROOT / "docs" / "corpus.md").write_text("\n".join(corpus_lines) + "\n")
+(DOCS / "corpus.md").write_text("\n".join(corpus_lines) + "\n")
 
 # COMMAND ----------
 
@@ -129,7 +126,7 @@ report.append("| PMCID | pages | " + " | ".join(all_types) + " |")
 report.append("|---|---:|" + "---:|" * len(all_types))
 for r in type_rows:
     report.append(f"| {r['pmcid']} | {r['pages']} | " + " | ".join(str(r.get(t, 0)) for t in all_types) + " |")
-    print(r)
+    logger.info(r)
 totals = Counter()
 for r in type_rows:
     totals.update({t: r.get(t, 0) for t in all_types})
@@ -164,19 +161,21 @@ chunks = (
     )
     .toPandas()
 )
-print(f"{len(chunks)} chunks: {chunks.groupby('strategy').size().to_dict()}")
+logger.info(f"{len(chunks)} chunks: {chunks.groupby('strategy').size().to_dict()}")
 
 samples = papers.groupby("therapies").head(1).pmcid.tolist()[:3]
 for pmcid in samples:
-    print(f"\n==================== {pmcid}  /Volumes/{cfg.catalog}/{cfg.schema}/{cfg.volume}/pmc_papers/{pmcid}.pdf")
-    print("--- parser elements 0-14 (type, page, content[:110])")
+    logger.info(
+        f"\n==================== {pmcid}  /Volumes/{cfg.catalog}/{cfg.schema}/{cfg.volume}/pmc_papers/{pmcid}.pdf"
+    )
+    logger.info("--- parser elements 0-14 (type, page, content[:110])")
     for e in elements_by_paper[pmcid][:15]:
-        print(f"  {e.id:>3} {e.type:<15} p{e.page}  {e.content[:110]!r}")
+        logger.info(f"  {e.id:>3} {e.type:<15} p{e.page}  {e.content[:110]!r}")
     for strategy in (BASELINE, SECTIONS):
         subset = chunks[(chunks.pmcid == pmcid) & (chunks.strategy == strategy)].sort_values("chunk_seq").head(6)
-        print(f"--- {strategy} chunks 0-5")
+        logger.info(f"--- {strategy} chunks 0-5")
         for c in subset.itertuples():
-            print(
+            logger.info(
                 f"  seq {c.chunk_seq:>3} p{c.page} {c.kind:<5} [{(c.section or '')[:28]:<28}] {c.n_chars:>5} chars  {c.text[:100]!r}"
             )
 
@@ -221,10 +220,10 @@ report.append("|---|---:|---:|")
 for key in quality[BASELINE]:
     report.append(f"| {key} | {quality[BASELINE][key]} | {quality[SECTIONS][key]} |")
 report.append("")
-print(json.dumps(quality, indent=2))
-print("\nExamples of reference entries indexed as chunks (baseline):")
+logger.info(json.dumps(quality, indent=2))
+logger.info("\nExamples of reference entries indexed as chunks (baseline):")
 for t in [t for t in chunks[chunks.strategy == BASELINE].text if REFERENCE_ENTRY.match(t)][:5]:
-    print("  ", t[:120])
+    logger.info(f"  {t[:120]}")
 
 # COMMAND ----------
 
@@ -255,7 +254,7 @@ for strategy in (BASELINE, SECTIONS):
         f"{lo}-{hi if hi < 10**9 else ''}": int(((frame.n_tokens_est >= lo) & (frame.n_tokens_est < hi)).sum())
         for lo, hi in BUCKETS
     }
-    print(
+    logger.info(
         f"{strategy}: chars {chars}\n{' ' * len(strategy)}  tokens {tokens}\n{' ' * len(strategy)}  histogram {histogram}"
     )
     report.append(f"\n`{strategy}` estimated-token histogram: {histogram}\n")
@@ -306,7 +305,7 @@ report.append("| Strategy | id | chars | estimate | model tokens |")
 report.append("|---|---|---:|---:|---:|")
 for r in sorted(sample_rows, key=lambda r: -(r["actual"] or 0))[:12]:
     report.append(f"| {r['strategy']} | {r['id']} | {r['n_chars']} | {r['estimate']} | {r['actual']} |")
-print(
+logger.info(
     f"chars/token over {len(ratios)} samples: min {min(ratios):.2f} median {sorted(ratios)[len(ratios) // 2]:.2f} max {max(ratios):.2f}"
 )
 
@@ -331,7 +330,7 @@ for label, text in probes.items():
             "model_tokens": None,
             "error": str(error)[:300],
         }
-    print(label, probe_results[label])
+    logger.info(label, probe_results[label])
 report.append("\n### Input-window probe\n")
 for label, result in probe_results.items():
     report.append(
@@ -350,7 +349,7 @@ report.append(
 
 # COMMAND ----------
 
-REPORT = ROOT / "docs" / "chunking_report.md"
+REPORT = DOCS / "chunking_report.md"
 report.append("## Observations\n")
 report.append(
     preserve_observations(
@@ -360,4 +359,4 @@ report.append(
     + "\n"
 )
 REPORT.write_text("\n".join(report) + "\n")
-print(f"wrote {ROOT / 'docs' / 'chunking_report.md'} and {ROOT / 'docs' / 'corpus.md'}")
+logger.info(f"wrote {REPORT} and {DOCS / 'corpus.md'}")

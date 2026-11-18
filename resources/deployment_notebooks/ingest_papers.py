@@ -35,6 +35,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from databricks.sdk.runtime import dbutils, display
+from loguru import logger
 from pyspark.sql import SparkSession
 
 from arxiv_curator.config import load_config
@@ -57,7 +58,7 @@ max_papers = int(dbutils.widgets.get("max_papers"))
 cfg = load_config("../../project_config.yml", env=env)
 schema_name = cfg.full_schema_name
 pdf_dir = f"/Volumes/{cfg.catalog}/{cfg.schema}/{cfg.volume}/pmc_papers"
-print(f"Configuration loaded for {schema_name}; PDFs go to {pdf_dir}; cap {max_papers} papers")
+logger.info(f"Configuration loaded for {schema_name}; PDFs go to {pdf_dir}; cap {max_papers} papers")
 
 spark = SparkSession.builder.getOrCreate()
 spark.sql(f"CREATE VOLUME IF NOT EXISTS {cfg.full_volume_path}")
@@ -72,7 +73,7 @@ spark.sql(f"CREATE VOLUME IF NOT EXISTS {cfg.full_volume_path}")
 references = [row.asDict() for row in spark.table(f"{schema_name}.trial_references").collect()]
 pmids = sorted({str(r["pmid"]) for r in references})
 therapy_of = {trial.nct_id: trial.therapy for trial in SEED_TRIALS}
-print(f"{len(references)} registry links to {len(pmids)} distinct PMIDs")
+logger.info(f"{len(references)} registry links to {len(pmids)} distinct PMIDs")
 
 pmcid_of = pmcids_for(pmids)
 articles = resolve_articles(sorted(set(pmcid_of.values())))
@@ -84,8 +85,8 @@ licences: dict[str, int] = {}
 for article in articles.values():
     key = article.license_code or ("TDM" if article.is_manuscript else "none")
     licences[key] = licences.get(key, 0) + 1
-print(f"in PMC: {len(pmcid_of)}; in the datasets: {len(articles)}; usable (open access, CC, PDF): {len(usable)}")
-print(f"licence codes among those in the datasets: {json.dumps(licences, sort_keys=True)}")
+logger.info(f"in PMC: {len(pmcid_of)}; in the datasets: {len(articles)}; usable (open access, CC, PDF): {len(usable)}")
+logger.info(f"licence codes among those in the datasets: {json.dumps(licences, sort_keys=True)}")
 
 # COMMAND ----------
 
@@ -97,7 +98,7 @@ print(f"licence codes among those in the datasets: {json.dumps(licences, sort_ke
 rows = paper_rows(
     references, therapy_of, pmcid_of, articles, summaries, max_papers=max_papers, retrieved_at=retrieved_at
 )
-print(f"selected {len(rows)} papers")
+logger.info(f"selected {len(rows)} papers")
 
 Path(pdf_dir).mkdir(parents=True, exist_ok=True)
 for row in rows:
@@ -105,7 +106,7 @@ for row in rows:
     destination = f"{pdf_dir}/{row['pmcid']}.pdf"
     size = download_pdf(article, destination)
     row["volume_path"] = destination
-    print(
+    logger.info(
         f"  {row['pmcid']:<12} {size / 1024:7.0f} KB  {row['therapies']:<24} {row['license']:<12} {(row['title'] or '')[:70]}"
     )
 
@@ -119,7 +120,7 @@ for row in rows:
 papers_table = f"{schema_name}.papers"
 df = spark.createDataFrame(rows_in_schema_order(rows, PAPERS_SCHEMA), schema=PAPERS_SCHEMA)
 df.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(papers_table)
-print(f"Wrote {df.count()} rows to {papers_table}")
+logger.info(f"Wrote {df.count()} rows to {papers_table}")
 
 papers = spark.table(papers_table)
 papers.printSchema()
@@ -150,7 +151,7 @@ assert therapies_covered == {trial.therapy for trial in SEED_TRIALS}, f"therapie
 assert papers.filter("license IS NULL OR volume_path IS NULL").count() == 0, "licence or volume path missing"
 too_small = [row["pmcid"] for row in papers.collect() if Path(row["volume_path"]).stat().st_size < 10_000]
 assert not too_small, f"suspiciously small PDFs: {too_small}"
-print(f"OK: {n_papers} papers across {sorted(therapies_covered)} in {papers_table}, PDFs under {pdf_dir}")
+logger.info(f"OK: {n_papers} papers across {sorted(therapies_covered)} in {papers_table}, PDFs under {pdf_dir}")
 
 # COMMAND ----------
 

@@ -28,6 +28,7 @@
 from datetime import UTC, datetime
 
 from databricks.sdk.runtime import dbutils, display
+from loguru import logger
 from pyspark.sql import SparkSession
 
 from arxiv_curator.config import load_config
@@ -48,7 +49,7 @@ env = dbutils.widgets.get("env")
 
 cfg = load_config("../../project_config.yml", env=env)
 schema_name = cfg.full_schema_name
-print(f"Configuration loaded for {schema_name}")
+logger.info(f"Configuration loaded for {schema_name}")
 
 # COMMAND ----------
 
@@ -64,7 +65,7 @@ retrieved_at = datetime.now(UTC)
 nct_ids = [trial.nct_id for trial in SEED_TRIALS]
 studies = fetch_studies(nct_ids)
 trial_rows, reference_rows, missing = build_snapshot(studies, retrieved_at=retrieved_at)
-print(
+logger.info(
     f"Fetched {len(trial_rows)} of {len(nct_ids)} pinned trials with {len(reference_rows)} publication links "
     f"at {retrieved_at.isoformat(timespec='seconds')}"
 )
@@ -92,7 +93,7 @@ for name, (ddl, rows) in tables.items():
     df = spark.createDataFrame(rows_in_schema_order(rows, ddl), schema=ddl)
     table = f"{schema_name}.{name}"
     df.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(table)
-    print(f"Wrote {df.count()} rows to {table}")
+    logger.info(f"Wrote {df.count()} rows to {table}")
 
 # COMMAND ----------
 
@@ -154,4 +155,6 @@ assert n_trials == len(SEED_TRIALS), f"expected {len(SEED_TRIALS)} trials, found
 assert trials.select("nct_id").distinct().count() == n_trials, "nct_id is not unique"
 assert trials.filter("retrieved_at IS NULL OR source_url IS NULL").count() == 0, "provenance missing"
 assert trials.filter("intervention_therapies IS NULL").count() == 0, "a trial has no recognised therapy"
-print(f"OK: {n_trials} trials, {len(reference_rows)} publication links, {len(alias_rows())} aliases in {schema_name}")
+logger.info(
+    f"OK: {n_trials} trials, {len(reference_rows)} publication links, {len(alias_rows())} aliases in {schema_name}"
+)

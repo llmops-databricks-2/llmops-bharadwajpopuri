@@ -111,8 +111,8 @@ suspension after five idle minutes. Creating extra branches or computes can incr
   commit again. Ruff rules are configured in `pyproject.toml`.
 - `databricks.yml` and `resources/`: the bundle, with three targets, `dev` (your sandbox, in
   development mode, the default), `acc` and `prd`. It builds the package as a wheel with `uv build`
-  and deploys the `hello` job, named after its target (`job-hello-bharadwajpopuri-dev`,
-  `-acc`, `-prd`), one serverless notebook task that installs the wheel and writes one row to the
+  and deploys the `hello` job, named after its target (`job-hello-dev`, `-acc`, `-prd`;
+  development mode prepends `[dev bharadwajpopuri]` on top), one serverless notebook task that installs the wheel and writes one row to the
   `hello` table of your schema in the target's catalog, such as
   `llmops_dev.bharadwajpopuri.hello`. The course's onboarding
   does not deploy these jobs yet. Deployment workflows are introduced in a later lecture.

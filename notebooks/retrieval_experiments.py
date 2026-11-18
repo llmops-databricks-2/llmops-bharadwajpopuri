@@ -31,30 +31,27 @@
 
 # COMMAND ----------
 
-import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from databricks.sdk import WorkspaceClient
+from loguru import logger
 
-ROOT = Path.cwd().resolve()
-if not (ROOT / "project_config.yml").exists():
-    ROOT = ROOT.parent
-if str(ROOT / "src") not in sys.path:
-    sys.path.insert(0, str(ROOT / "src"))
+from arxiv_curator.config import load_config
+from evidence_curator.chunking import BASELINE, SECTIONS
+from evidence_curator.reporting import preserve_observations
+from evidence_curator.vector_store import LakebaseChunkStore, SearchFilters
 
-from arxiv_curator.config import load_config  # noqa: E402
-from evidence_curator.chunking import BASELINE, SECTIONS  # noqa: E402
-from evidence_curator.reporting import preserve_observations  # noqa: E402
-from evidence_curator.vector_store import LakebaseChunkStore, SearchFilters  # noqa: E402
+# The docs folder, from the repo root (local run) or from notebooks/ (a job run).
+DOCS = Path("docs") if Path("docs").is_dir() else Path("../docs")
 
 cfg = load_config("project_config.yml", env="dev")
 w = WorkspaceClient()
 store = LakebaseChunkStore(cfg, workspace=w)
-print(f"{store.synced_table_id} via {store.project_name} as {w.current_user.me().user_name}")
-print(store.inspect())
+logger.info(f"{store.synced_table_id} via {store.project_name} as {w.current_user.me().user_name}")
+logger.info(store.inspect())
 
 # COMMAND ----------
 
@@ -188,7 +185,7 @@ for q in QUESTIONS:
             }
         )
         top = rows[0] if rows else None
-        print(
+        logger.info(
             f"{q['id']} {label:<42} {latency:>5.2f}s  hit@{K}: {str(results[-1]['hit_rank'] or '-'):<4} "
             f"top: {top['score']:.3f} {top['pmcid']} [{(top['section'] or '')[:24]}]"
             if top
@@ -228,7 +225,7 @@ for q in QUESTIONS:
 summary_lines.append(
     f"\nMean Jaccard overlap of the top-{K} sets, semantic vs hybrid on section chunks: {sum(overlaps) / len(overlaps):.2f}."
 )
-print("\n".join(summary_lines))
+logger.info("\n".join(summary_lines))
 
 # COMMAND ----------
 
@@ -278,11 +275,11 @@ for q in QUESTIONS:
                 f"{row['text'][:140].replace('|', '/').replace(chr(10), ' ')}… |"
             )
         lines.append("")
-LOG = ROOT / "docs" / "retrieval_log.md"
+LOG = DOCS / "retrieval_log.md"
 observations = preserve_observations(
     LOG,
     "_Filled in after the run: where hybrid beat semantic (and vice versa), what the filters changed, how the two chunkings differed, and what the out-of-corpus question returned._",
 )
 lines += ["## Observations", "", observations, ""]
 LOG.write_text("\n".join(lines) + "\n")
-print(f"wrote {ROOT / 'docs' / 'retrieval_log.md'}")
+logger.info(f"wrote {LOG}")
