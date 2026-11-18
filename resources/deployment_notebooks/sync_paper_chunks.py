@@ -34,6 +34,7 @@ from loguru import logger
 from pyspark.sql import SparkSession
 
 from evidence_curator.config import load_config
+from evidence_curator.pipeline import SOURCE_CHECKS, sync_status, verify_destination
 from evidence_curator.vector_store import LakebaseChunkStore, SearchFilters
 
 dbutils.widgets.text("env", "dev")
@@ -55,9 +56,9 @@ logger.info(f"Source {store.source_table_full_name} → synced table {store.sync
 source = spark.table(store.source_table_full_name)
 n_source = source.count()
 assert n_source > 0, "the source table is empty: run process_papers first"
-assert source.filter("id IS NULL").count() == 0, "null ids"
 assert source.select("id").distinct().count() == n_source, "ids are not unique: the primary key would be ambiguous"
-assert source.filter("embedding IS NULL OR size(embedding) <> 1024").count() == 0, "rows without a 1,024-d vector"
+for condition, message in SOURCE_CHECKS:
+    assert source.filter(condition).count() == 0, message
 properties = {r["key"]: r["value"] for r in spark.sql(f"SHOW TBLPROPERTIES {store.source_table_full_name}").collect()}
 if properties.get("delta.enableChangeDataFeed") != "true":
     # A table copied between workspaces can arrive without the property; the sync pipeline reads the feed.
@@ -80,20 +81,8 @@ logger.info("pgvector extension present")
 existing = store.get_synced_table()
 logger.info("synced table exists" if existing else "synced table missing: creating it")
 table = store.create_or_update(timeout_s=1800)
-status = table.status
-logger.info(
-    json.dumps(
-        {
-            "name": table.name,
-            "state": status.detailed_state.value if status and status.detailed_state else None,
-            "pipeline_id": status.pipeline_id if status else None,
-            "last_sync_time": str(status.last_sync_time) if status and status.last_sync_time else None,
-            "last_processed_commit_version": status.last_processed_commit_version if status else None,
-            "message": status.message if status else None,
-        },
-        indent=2,
-    )
-)
+status = sync_status(table)
+logger.info(json.dumps(status, indent=2))
 
 # COMMAND ----------
 
@@ -105,16 +94,11 @@ logger.info(
 index_names = store.ensure_indexes(hnsw=True)
 report = store.inspect()
 logger.info(json.dumps(report, indent=2))
-
-assert report["row_count"] == n_source, f"destination has {report['row_count']} rows, source {n_source}"
-assert report["null_vectors"] == 0, "null vectors in the destination"
-assert report["embedding_type"] == "vector", (
-    f"embedding arrived as {report['embedding_type']}, not vector: type override missing"
+verify_destination(report, index_names, n_source)
+logger.info(
+    f"OK: {report['table']} holds {report['row_count']} rows as vector(1024) with indexes "
+    f"{sorted(index['name'] for index in report['indexes'])}"
 )
-assert report["embedding_dims"] == 1024, f"vector dimension {report['embedding_dims']}"
-present = {index["name"] for index in report["indexes"]}
-assert set(index_names) <= present, f"indexes missing: {set(index_names) - present}"
-logger.info(f"OK: {report['table']} holds {report['row_count']} rows as vector(1024) with indexes {sorted(present)}")
 
 # COMMAND ----------
 
@@ -130,12 +114,5 @@ for row in store.search(
 
 # COMMAND ----------
 
-summary = {
-    "synced_table": table.name,
-    "state": status.detailed_state.value if status and status.detailed_state else None,
-    "pipeline_id": status.pipeline_id if status else None,
-    "last_sync_time": str(status.last_sync_time) if status and status.last_sync_time else None,
-    "source_rows": n_source,
-    "destination": report,
-}
+summary = {**status, "synced_table": status["name"], "source_rows": n_source, "destination": report}
 dbutils.notebook.exit(json.dumps(summary, default=str))
