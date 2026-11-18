@@ -23,30 +23,26 @@
 # COMMAND ----------
 
 import json
-import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
 from databricks.sdk import WorkspaceClient
+from loguru import logger
 
-# When the project wheel is not installed (interactive runs), import from the synced source tree.
-ROOT = Path.cwd().resolve()
-if not (ROOT / "project_config.yml").exists():
-    ROOT = ROOT.parent  # the notebook runs from notebooks/, one level below the repo root
-if str(ROOT / "src") not in sys.path:
-    sys.path.insert(0, str(ROOT / "src"))
+from evidence_curator.config import load_config
+from evidence_curator.gateway import ChatResult, chat, gateway_client
+from evidence_curator.seed import seed_by_id
+from evidence_curator.trials import fetch_studies, flatten_study
 
-from arxiv_curator.config import load_config  # noqa: E402
-from evidence_curator.gateway import ChatResult, chat, gateway_client  # noqa: E402
-from evidence_curator.seed import seed_by_id  # noqa: E402
-from evidence_curator.trials import fetch_studies, flatten_study  # noqa: E402
+# The docs folder, from the repo root (local run) or from notebooks/ (a job run).
+DOCS = Path("docs") if Path("docs").is_dir() else Path("../docs")
 
 cfg = load_config("project_config.yml", env="dev")
 w = WorkspaceClient()
-print(f"Workspace {w.config.host} as {w.current_user.me().user_name}; auth type: {w.config.auth_type}")
+logger.info(f"Workspace {w.config.host} as {w.current_user.me().user_name}; auth type: {w.config.auth_type}")
 client = gateway_client(w)
-print(f"Gateway base URL: {client.base_url}")
-print(f"Chat service: {cfg.llm_endpoint}; embedding service: {cfg.embedding_endpoint}")
+logger.info(f"Gateway base URL: {client.base_url}")
+logger.info(f"Chat service: {cfg.llm_endpoint}; embedding service: {cfg.embedding_service}")
 
 # COMMAND ----------
 
@@ -84,7 +80,7 @@ for study in studies:
     row = flatten_study(study, seeds[study["protocolSection"]["identificationModule"]["nctId"]], datetime.now(UTC))
     records[row["nct_id"]] = {k: row[k] for k in CONTEXT_FIELDS}
 context = json.dumps(records, indent=1)
-print(f"{len(records)} records, {len(context)} characters of context")
+logger.info(f"{len(records)} records, {len(context)} characters of context")
 
 # COMMAND ----------
 
@@ -122,12 +118,13 @@ for label, prompt in PROMPTS.items():
         messages = [{"role": "user", "content": prompt}]
     result = chat(client, cfg.llm_endpoint, messages, prompt_label=label, max_tokens=1024, reasoning_effort="low")
     results.append(result)
-    print(f"=== {label} | {result.latency_s}s | tokens in/out/total: ", end="")
-    print(f"{result.prompt_tokens}/{result.completion_tokens}/{result.total_tokens} | finish: {result.finish_reason}")
+    logger.info(
+        f"=== {label} | {result.latency_s}s | tokens in/out/total: "
+        f"{result.prompt_tokens}/{result.completion_tokens}/{result.total_tokens} | finish: {result.finish_reason}"
+    )
     if result.reasoning:
-        print(f"[reasoning summary] {result.reasoning}")
-    print(result.content)
-    print()
+        logger.info(f"[reasoning summary] {result.reasoning}")
+    logger.info(result.content)
 
 # COMMAND ----------
 
@@ -144,7 +141,7 @@ texts = [
     "STEP 8 was a phase 3 trial of once-weekly semaglutide 2.4 mg versus once-daily liraglutide 3.0 mg in adults with overweight or obesity.",
     "SURMOUNT-OSA evaluated tirzepatide in adults with obesity and moderate-to-severe obstructive sleep apnoea.",
 ]
-embedding_response = client.embeddings.create(model=cfg.embedding_endpoint, input=texts)
+embedding_response = client.embeddings.create(model=cfg.embedding_service, input=texts)
 vectors = [d.embedding for d in embedding_response.data]
 
 
@@ -156,9 +153,9 @@ def cosine(a: list[float], b: list[float]) -> float:
 
 
 embedding_usage = embedding_response.usage.model_dump() if embedding_response.usage else {}
-print(f"{len(vectors)} vectors of dimension {len(vectors[0])}; usage: {embedding_usage}")
-print(f"question vs STEP 8 passage:      {cosine(vectors[0], vectors[1]):.3f}")
-print(f"question vs SURMOUNT-OSA passage: {cosine(vectors[0], vectors[2]):.3f}")
+logger.info(f"{len(vectors)} vectors of dimension {len(vectors[0])}; usage: {embedding_usage}")
+logger.info(f"question vs STEP 8 passage:      {cosine(vectors[0], vectors[1]):.3f}")
+logger.info(f"question vs SURMOUNT-OSA passage: {cosine(vectors[0], vectors[2]):.3f}")
 
 # COMMAND ----------
 
@@ -171,7 +168,7 @@ lines = [
     "# Gateway experiment log",
     "",
     f"Run at {datetime.now(UTC).isoformat(timespec='seconds')} against `{cfg.llm_endpoint}` (chat) and "
-    f"`{cfg.embedding_endpoint}` (embeddings) via `{client.base_url}`.",
+    f"`{cfg.embedding_service}` (embeddings) via `{client.base_url}`.",
     "",
     "| Prompt | Latency (s) | Prompt tokens | Completion tokens | Total | Finish |",
     "|---|---:|---:|---:|---:|---|",
@@ -195,8 +192,8 @@ for r in results:
 lines += ["## Limitations observed", "", "_Fill in after the run: see the PR description._", ""]
 
 log = "\n".join(lines)
-print(log)
-docs_dir = ROOT / "docs"
+logger.info(log)
+docs_dir = DOCS
 if docs_dir.is_dir():
     (docs_dir / "gateway_experiment_log.md").write_text(log)
-    print(f"Saved to {docs_dir / 'gateway_experiment_log.md'}")
+    logger.info(f"Saved to {docs_dir / 'gateway_experiment_log.md'}")

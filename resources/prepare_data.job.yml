@@ -14,8 +14,8 @@
 resources:
   jobs:
     prepare_trials:
-      name: job-prepare-trials-bharadwajpopuri-${bundle.target}
-      budget_policy_id: "995f545e-7885-3c66-9825-046d051e0122"
+      name: job-prepare-trials-${bundle.target}
+      budget_policy_id: "${var.usage_policy_id}"
       max_concurrent_runs: 1
       environments:
         - environment_key: default

@@ -6,6 +6,26 @@
 # Your usage policy: set it on every serverless job, endpoint and app you create.
 usage_policy_id: "995f545e-7885-3c66-9825-046d051e0122"
 
+# Project tunables, the same in every environment (evidence_curator.config). Every value has a
+# default in the code; these are the ones the lecture-2 and lecture-3 runs settled on.
+gateway:
+  embedding_batch_size: 32        # texts per embeddings call in the processing job
+  rate_limit_first_wait_s: 15     # first wait after a 429 (or the gateway's transient 400), doubling …
+  rate_limit_max_wait_s: 60       # … up to this many seconds per wait
+  rate_limit_budget_s: 2700       # total waiting the batch job accepts before giving up
+  query_wait_budget_s: 90         # total waiting for one query embedding, where a user is waiting
+  split_after_hits: 3             # consecutive 429s after which a batch is halved
+search:
+  max_results: 10                 # most passages one search_papers call returns
+  default_results: 5
+  excerpt_chars: 600              # characters of each passage shown to the model
+agent:
+  max_iterations: 6               # model calls per turn; the last is made without tools
+  max_tool_calls: 8
+  history_messages: 12            # previous messages replayed from session memory
+  genie_poll_interval_s: 2
+  genie_max_wait_s: 30            # then query_trials returns PENDING with the ids
+
 # Lakebase projects may be shared across environments; Unity Catalog
 # schemas remain separate. Your cohort provisions the Lakebase values below.
 
@@ -13,7 +33,7 @@ usage_policy_id: "995f545e-7885-3c66-9825-046d051e0122"
 dev:
   catalog: "llmops_dev"
   schema: "bharadwajpopuri"
-  volume: "arxiv_files"
+  volume: "evidence_files"
   llm_endpoint: "course_ops.gateway.chat"
   embedding_endpoint: "databricks-gte-large-en"
   embedding_service: "course_ops.gateway.embed"
@@ -21,12 +41,14 @@ dev:
   experiment_path: "/llmops/bharadwajpopuri-dev"
   # Your provisioned Lakebase project.
   lakebase_instance: "lb-llmops-bharadwajpopuri"
+  # The Genie space deployed by resources/genie_space.yml (dev); jobs pass it as a parameter instead.
+  genie_space_id: "01f1d85842091cd7aca6f21d42cf7d67"
 
 # Acceptance: your schema in the acceptance catalog, written by your deploys; you read it.
 acc:
   catalog: "llmops_acc"
   schema: "bharadwajpopuri"
-  volume: "arxiv_files"
+  volume: "evidence_files"
   llm_endpoint: "course_ops.gateway.chat"
   embedding_endpoint: "databricks-gte-large-en"
   embedding_service: "course_ops.gateway.embed"
@@ -39,7 +61,7 @@ acc:
 prd:
   catalog: "llmops_prd"
   schema: "bharadwajpopuri"
-  volume: "arxiv_files"
+  volume: "evidence_files"
   llm_endpoint: "course_ops.gateway.chat"
   embedding_endpoint: "databricks-gte-large-en"
   embedding_service: "course_ops.gateway.embed"
