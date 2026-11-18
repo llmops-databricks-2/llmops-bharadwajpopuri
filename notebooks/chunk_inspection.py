@@ -36,7 +36,6 @@ from databricks.sdk import WorkspaceClient
 from loguru import logger
 from pyspark.sql import SparkSession
 
-from arxiv_curator.config import load_config
 from evidence_curator.chunking import (
     BASELINE,
     SECTIONS,
@@ -45,6 +44,7 @@ from evidence_curator.chunking import (
     length_stats,
     parse_elements,
 )
+from evidence_curator.config import load_config
 from evidence_curator.gateway import count_tokens, gateway_client
 from evidence_curator.reporting import preserve_observations
 

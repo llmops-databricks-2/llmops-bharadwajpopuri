@@ -24,12 +24,11 @@ from typing import Any
 
 from evidence_curator.aliases import DRUG_ALIASES, canonical_therapy
 from evidence_curator.chunking import SECTIONS
+from evidence_curator.config import SearchSettings
 from evidence_curator.vector_store import LakebaseChunkStore, SearchFilters
 
 THERAPIES: tuple[str, ...] = tuple(sorted({a.therapy for a in DRUG_ALIASES}))
-MAX_RESULTS = 10
-DEFAULT_RESULTS = 5
-EXCERPT_CHARS = 600  # enough for a reported result with its numbers; not a whole section
+DEFAULT_SEARCH = SearchSettings()  # the bounds live in project_config.yml (`search:`); these are its defaults
 _NCT = re.compile(r"^NCT\d{8}$")
 _JSON_TYPES: dict[str, type | tuple[type, ...]] = {
     "string": str,
@@ -174,7 +173,7 @@ class ToolRegistry:
 # ---------------------------------------------------------------------- search_papers
 
 
-def _excerpt(text: str | None, limit: int = EXCERPT_CHARS) -> str:
+def _excerpt(text: str | None, limit: int = DEFAULT_SEARCH.excerpt_chars) -> str:
     text = " ".join((text or "").split())
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
@@ -183,7 +182,9 @@ def _listed(value: str | None) -> list[str]:
     return [v for v in (value or "").split(",") if v]
 
 
-def shape_search_results(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def shape_search_results(
+    rows: list[dict[str, Any]], excerpt_chars: int = DEFAULT_SEARCH.excerpt_chars
+) -> list[dict[str, Any]]:
     """Reduce store rows to what the model needs: identifiers for citation, a score, a bounded excerpt."""
     shaped = []
     for row in rows:
@@ -199,18 +200,20 @@ def shape_search_results(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "nct_ids": _listed(row.get("nct_ids")),
                 "therapies": _listed(row.get("therapies")),
                 "score": row.get("score"),
-                "text": _excerpt(row.get("text")),
+                "text": _excerpt(row.get("text"), excerpt_chars),
             }
         )
     return shaped
 
 
-def search_papers_tool(store: LakebaseChunkStore, strategy: str = SECTIONS) -> ToolInfo:
+def search_papers_tool(
+    store: LakebaseChunkStore, strategy: str = SECTIONS, settings: SearchSettings = DEFAULT_SEARCH
+) -> ToolInfo:
     """Build the retrieval tool: hybrid search over the chunk table, with the lecture-2 metadata filters."""
 
     def search_papers(
         query: str,
-        num_results: int = DEFAULT_RESULTS,
+        num_results: int = settings.default_results,
         therapy: str | None = None,
         nct_id: str | None = None,
         year_from: int | None = None,
@@ -219,7 +222,7 @@ def search_papers_tool(store: LakebaseChunkStore, strategy: str = SECTIONS) -> T
         query = query.strip()
         if not query:
             return error_result("query is empty", hint="describe the evidence you need, in a few words")
-        num_results = max(1, min(int(num_results), MAX_RESULTS))
+        num_results = max(1, min(int(num_results), settings.max_results))
         canonical = None
         if therapy:
             canonical = canonical_therapy(therapy)
@@ -245,7 +248,11 @@ def search_papers_tool(store: LakebaseChunkStore, strategy: str = SECTIONS) -> T
             for k, v in (("therapy", canonical), ("nct_id", nct_id), ("year_from", year_from), ("year_to", year_to))
             if v
         }
-        result: dict[str, Any] = {"query": query, "filters": applied, "results": shape_search_results(rows)}
+        result: dict[str, Any] = {
+            "query": query,
+            "filters": applied,
+            "results": shape_search_results(rows, settings.excerpt_chars),
+        }
         if not rows:
             result["note"] = (
                 "no chunk matched; the corpus holds 24 open-access papers on semaglutide, tirzepatide and liraglutide obesity trials"
@@ -267,9 +274,9 @@ def search_papers_tool(store: LakebaseChunkStore, strategy: str = SECTIONS) -> T
             "query": {"type": "string", "description": "What to look for, as a short search phrase or question."},
             "num_results": {
                 "type": "integer",
-                "description": f"Passages to return, 1-{MAX_RESULTS} (default {DEFAULT_RESULTS}).",
+                "description": f"Passages to return, 1-{settings.max_results} (default {settings.default_results}).",
                 "minimum": 1,
-                "maximum": MAX_RESULTS,
+                "maximum": settings.max_results,
             },
             "therapy": {
                 "type": "string",

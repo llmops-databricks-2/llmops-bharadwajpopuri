@@ -38,7 +38,7 @@ from databricks.sdk.runtime import dbutils, display
 from loguru import logger
 from pyspark.sql import SparkSession
 
-from arxiv_curator.config import load_config
+from evidence_curator.config import load_config
 from evidence_curator.papers import (
     PAPERS_SCHEMA,
     download_pdf,

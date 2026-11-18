@@ -39,8 +39,8 @@ from typing import Any
 from databricks.sdk import WorkspaceClient
 from loguru import logger
 
-from arxiv_curator.config import load_config
 from evidence_curator.chunking import BASELINE, SECTIONS
+from evidence_curator.config import load_config
 from evidence_curator.reporting import preserve_observations
 from evidence_curator.vector_store import LakebaseChunkStore, SearchFilters
 

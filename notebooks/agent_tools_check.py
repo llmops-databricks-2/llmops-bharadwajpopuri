@@ -39,7 +39,7 @@ import nest_asyncio
 from databricks.sdk import WorkspaceClient
 from loguru import logger
 
-from arxiv_curator.config import load_config
+from evidence_curator.config import load_config
 from evidence_curator.mcp_tools import GenieSpace, genie_server_url
 from evidence_curator.reporting import preserve_observations
 from evidence_curator.tools import ToolRegistry, resolve_therapy_tool, search_papers_tool
@@ -130,7 +130,7 @@ assert json.loads(resolve.exec_fn(name="Placebo"))["matched"] is False
 # COMMAND ----------
 
 store = LakebaseChunkStore(cfg, workspace=w)
-search = search_papers_tool(store)
+search = search_papers_tool(store, settings=cfg.search)
 logger.info(f"store: {store.synced_table_id} via {store.project_name}")
 md(
     "## 2. `search_papers`",
@@ -264,7 +264,12 @@ if not genie_space_id:
     )
     md("## 4. `query_trials` (Genie through MCP)", "", "_Skipped: no Genie space ID was passed._", "")
 else:
-    genie = GenieSpace(workspace=w, space_id=genie_space_id)
+    genie = GenieSpace(
+        workspace=w,
+        space_id=genie_space_id,
+        poll_interval_s=cfg.agent.genie_poll_interval_s,
+        max_wait_s=cfg.agent.genie_max_wait_s,
+    )
     logger.info(f"server: {genie_server_url(w, genie_space_id)}")
     md(
         "## 4. `query_trials` (Genie through MCP)",

@@ -33,7 +33,7 @@ from databricks.sdk.runtime import dbutils
 from loguru import logger
 from pyspark.sql import SparkSession
 
-from arxiv_curator.config import load_config
+from evidence_curator.config import load_config
 from evidence_curator.vector_store import LakebaseChunkStore, SearchFilters
 
 dbutils.widgets.text("env", "dev")

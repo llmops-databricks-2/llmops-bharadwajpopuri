@@ -22,7 +22,7 @@ from evidence_curator.mcp_tools import (
     parse_result,
 )
 from evidence_curator.tools import (
-    MAX_RESULTS,
+    DEFAULT_SEARCH,
     ToolRegistry,
     resolve_therapy_tool,
     search_papers_tool,
@@ -235,7 +235,7 @@ def test_search_papers_resolves_aliases_clamps_and_filters() -> None:
     tool = search_papers_tool(store)  # type: ignore[arg-type]
     tool.exec_fn(query="OSA", num_results=50, therapy="Zepbound", nct_id="nct05412004", year_from=2024, year_to=2026)
     call = store.calls[-1]
-    assert call["num_results"] == MAX_RESULTS
+    assert call["num_results"] == DEFAULT_SEARCH.max_results
     assert call["filters"] == SearchFilters(
         strategy="section", therapy="tirzepatide", nct_id="NCT05412004", year_from=2024, year_to=2026
     )

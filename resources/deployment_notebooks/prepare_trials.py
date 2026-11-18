@@ -31,7 +31,7 @@ from databricks.sdk.runtime import dbutils, display
 from loguru import logger
 from pyspark.sql import SparkSession
 
-from arxiv_curator.config import load_config
+from evidence_curator.config import load_config
 from evidence_curator.seed import SEED_TRIALS
 from evidence_curator.trials import (
     ALIASES_SCHEMA,

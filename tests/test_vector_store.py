@@ -16,7 +16,7 @@ from databricks.sdk.service.postgres import (
 )
 from psycopg import sql
 
-from arxiv_curator.config import ProjectConfig
+from evidence_curator.config import ProjectConfig
 from evidence_curator.vector_store import (
     LakebaseChunkStore,
     SearchFilters,

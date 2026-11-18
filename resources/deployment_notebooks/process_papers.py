@@ -32,8 +32,8 @@ from databricks.sdk.runtime import dbutils, display
 from loguru import logger
 from pyspark.sql import SparkSession
 
-from arxiv_curator.config import load_config
 from evidence_curator.chunking import STRATEGIES, chunk_elements, element_type_counts, length_stats, parse_elements
+from evidence_curator.config import load_config
 from evidence_curator.gateway import embed_texts, gateway_client
 from evidence_curator.trials import rows_in_schema_order
 
@@ -174,7 +174,7 @@ for strategy in strategies:
 client = gateway_client(WorkspaceClient())
 started = time.perf_counter()
 vectors, usage = embed_texts(
-    client, cfg.embedding_service, [r["text"] for r in chunk_rows], batch_size=32, log_every=10
+    client, cfg.embedding_service, [r["text"] for r in chunk_rows], settings=cfg.gateway, log_every=10
 )
 logger.info(
     f"embedded {usage.n_texts} chunks in {usage.n_calls} calls, {usage.prompt_tokens} prompt tokens, "

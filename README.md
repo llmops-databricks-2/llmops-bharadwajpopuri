@@ -18,9 +18,11 @@ arXiv curator transposed to pharma: see [docs/use_case.md](docs/use_case.md).
 | `docs/` | [use case](docs/use_case.md), [environment setup](docs/environment_setup.md), [trial snapshot](docs/trial_snapshot.md), [gateway experiment log](docs/gateway_experiment_log.md), [retrieval foundation](docs/retrieval_foundation.md) (decisions), [corpus](docs/corpus.md), [chunking report](docs/chunking_report.md), [retrieval log](docs/retrieval_log.md), [agent orchestration](docs/agent_orchestration.md) (lecture 3 design: tools, loop, memory, permissions), [agent tools log](docs/agent_tools_log.md), [agent log](docs/agent_log.md) |
 | `tests/` | unit tests on hand-built service responses and parser output (no network, no workspace, no Postgres, no data files) |
 
-The course package `arxiv_curator` is kept as the course ships it, apart from two optional fields added to
-`ProjectConfig` for values the onboarding already put in `project_config.yml` (`lakebase_instance`,
-`usage_policy_id`); both packages ship in the one wheel the bundle builds. The volume is named
+Course code and project code are kept apart: the template package `arxiv_curator` is exactly as the course
+ships it (its `config.py` and the `hello` job), and nothing under `src/evidence_curator/`, `notebooks/` or
+`resources/` imports it — the project has its own `evidence_curator.config`, which reads the per-environment
+ids plus the shared tunables (`gateway:`, `search:`, `agent:`) from `project_config.yml`. Both packages ship
+in the one wheel the bundle builds. The volume is named
 `evidence_files` (the template's `arxiv_files` was a suggestion). Run the jobs in development with
 `databricks bundle deploy -t dev && databricks bundle run prepare_trials -t dev && databricks bundle run prepare_papers -t dev`.
 

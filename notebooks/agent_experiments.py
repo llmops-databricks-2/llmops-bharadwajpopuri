@@ -34,8 +34,8 @@ import nest_asyncio
 from databricks.sdk import WorkspaceClient
 from loguru import logger
 
-from arxiv_curator.config import load_config
 from evidence_curator.agent import AgentResponse, EvidenceCuratorAgent, citations_in, rag_answer
+from evidence_curator.config import load_config
 from evidence_curator.gateway import gateway_client
 from evidence_curator.lakebase import LakebaseConnector
 from evidence_curator.mcp_tools import GenieSpace
@@ -111,17 +111,30 @@ if not genie_space_id:
 
 client = gateway_client(w)
 store = LakebaseChunkStore(cfg, workspace=w)
-genie = GenieSpace(workspace=w, space_id=genie_space_id)
-registry = ToolRegistry().add(search_papers_tool(store), genie.query_trials_tool(), resolve_therapy_tool())
+genie = GenieSpace(
+    workspace=w,
+    space_id=genie_space_id,
+    poll_interval_s=cfg.agent.genie_poll_interval_s,
+    max_wait_s=cfg.agent.genie_max_wait_s,
+)
+registry = ToolRegistry().add(
+    search_papers_tool(store, settings=cfg.search), genie.query_trials_tool(), resolve_therapy_tool()
+)
 connector = LakebaseConnector(cfg.lakebase_instance or "", workspace=w)
 memory_schema = f"{cfg.catalog}_memory"
 memory = LakebaseMemory(connector, schema=memory_schema)
 memory.ensure_schema()  # the one-time, privileged step; the agent only reads and inserts afterwards
 
 
-def new_agent(**kwargs: int) -> EvidenceCuratorAgent:
-    """Build a fresh agent instance: nothing carried over in the process."""
-    return EvidenceCuratorAgent(client, cfg.llm_endpoint, registry, memory=memory, **kwargs)
+def new_agent(memory_store: LakebaseMemory | None = memory, **overrides: int) -> EvidenceCuratorAgent:
+    """Build a fresh agent instance from the config's budgets: nothing carried over in the process."""
+    budgets = {
+        "max_iterations": cfg.agent.max_iterations,
+        "max_tool_calls": cfg.agent.max_tool_calls,
+        "history_messages": cfg.agent.history_messages,
+        **overrides,
+    }
+    return EvidenceCuratorAgent(client, cfg.llm_endpoint, registry, memory=memory_store, **budgets)
 
 
 started_at = datetime.now(UTC)
@@ -133,8 +146,8 @@ md(
     "",
     f"Run of {started_at:%Y-%m-%d %H:%M} UTC by `notebooks/agent_experiments.py`, env `{env}`, as `{me}` on "
     f"`{w.config.host}`. Model `{cfg.llm_endpoint}`; tools `{', '.join(registry.names())}`; session memory in "
-    f"`{memory_schema}.session_messages` (owner `{memory.owner}`). Budgets: 6 model calls and 8 tool calls per turn "
-    "unless stated. Tokens are prompt+completion summed over the turn's model calls; seconds are wall-clock from the laptop.",
+    f"`{memory_schema}.session_messages` (owner `{memory.owner}`). Budgets: {cfg.agent.max_iterations} model calls "
+    f"and {cfg.agent.max_tool_calls} tool calls per turn unless stated. Tokens are prompt+completion summed over the turn's model calls; seconds are wall-clock from the laptop.",
     "",
 )
 
@@ -248,7 +261,7 @@ turn1 = new_agent().chat(
 record("V7 turn 1 (session)", turn1)
 
 memory_again = LakebaseMemory(LakebaseConnector(cfg.lakebase_instance or "", workspace=w), schema=memory_schema)
-agent_again = EvidenceCuratorAgent(client, cfg.llm_endpoint, registry, memory=memory_again)
+agent_again = new_agent(memory_store=memory_again)
 turn2 = agent_again.chat(
     "And what was the corresponding result in the liraglutide sleep-apnoea trial?", session_id=session_id
 )

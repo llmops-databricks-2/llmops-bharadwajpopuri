@@ -22,6 +22,8 @@ from loguru import logger
 from openai import BadRequestError, OpenAI, RateLimitError
 from openai.types import CreateEmbeddingResponse
 
+from evidence_curator.config import GatewaySettings
+
 GATEWAY_PATH = "/ai-gateway/mlflow/v1"
 
 
@@ -162,15 +164,13 @@ class EmbeddingUsage:
 # The course's model services carry a tokens-per-minute limit per user. A limiter measured by the
 # minute cannot be out-waited by the OpenAI client's own retries (a few seconds), so 429s are handled
 # here: wait, retry the same batch, and halve a batch that keeps failing because it alone is over budget.
-RATE_LIMIT_FIRST_WAIT_S = 15.0
-RATE_LIMIT_MAX_WAIT_S = 60.0
-RATE_LIMIT_BUDGET_S = 2700.0  # give up after this much waiting in total (the job's timeout is longer)
-QUERY_WAIT_BUDGET_S = 90.0  # a single query embedding (a user is waiting): two retries, then the error surfaces
-SPLIT_AFTER_HITS = 3
+# The waits and budgets are tunables of project_config.yml (`gateway:`, read into GatewaySettings);
+# the functions take them as arguments, with the same values as defaults so a bare call still works.
+DEFAULT_GATEWAY = GatewaySettings()
 
 
-def _next_wait(previous: float) -> float:
-    return min(previous * 2, RATE_LIMIT_MAX_WAIT_S)
+def _next_wait(previous: float, cap: float) -> float:
+    return min(previous * 2, cap)
 
 
 def is_transient_bad_request(exc: BaseException) -> bool:
@@ -183,7 +183,8 @@ def create_embeddings(
     model: str,
     inputs: Sequence[str],
     usage: EmbeddingUsage | None = None,
-    max_wait_s: float = RATE_LIMIT_BUDGET_S,
+    max_wait_s: float = DEFAULT_GATEWAY.rate_limit_budget_s,
+    settings: GatewaySettings = DEFAULT_GATEWAY,
 ) -> CreateEmbeddingResponse:
     """One embeddings call that waits out the gateway's per-minute rate limit instead of failing on it.
 
@@ -193,7 +194,7 @@ def create_embeddings(
     within the same budget. Any other 400 is a real request error and surfaces at once.
     """
     usage = usage or EmbeddingUsage(model=model)
-    delay = RATE_LIMIT_FIRST_WAIT_S
+    delay = settings.rate_limit_first_wait_s
     while True:
         try:
             return client.embeddings.create(model=model, input=list(inputs))
@@ -209,17 +210,18 @@ def create_embeddings(
                 f"({usage.rate_limit_wait_s:.0f} of {max_wait_s:.0f} s used)"
             )
             time.sleep(delay)
-            delay = _next_wait(delay)
+            delay = _next_wait(delay, settings.rate_limit_max_wait_s)
 
 
 def embed_texts(
     client: OpenAI,
     model: str,
     texts: Sequence[str],
-    batch_size: int = 32,
-    max_wait_s: float = RATE_LIMIT_BUDGET_S,
+    batch_size: int | None = None,
+    max_wait_s: float | None = None,
     pause_s: float = 0.0,
     log_every: int = 0,
+    settings: GatewaySettings = DEFAULT_GATEWAY,
 ) -> tuple[list[list[float]], EmbeddingUsage]:
     """Embed texts through the gateway's embeddings API in batches; vectors come back in input order.
 
@@ -235,12 +237,14 @@ def embed_texts(
     out when the budget is known to be tight; `log_every` prints a progress line every N calls, so a
     throttled run shows it is alive.
     """
+    batch_size = batch_size or settings.embedding_batch_size
+    max_wait_s = settings.rate_limit_budget_s if max_wait_s is None else max_wait_s
     usage = EmbeddingUsage(model=model)
     vectors: list[list[float] | None] = [None] * len(texts)
     pending: deque[tuple[int, int]] = deque(
         (s, min(s + batch_size, len(texts))) for s in range(0, len(texts), batch_size)
     )
-    delay = RATE_LIMIT_FIRST_WAIT_S
+    delay = settings.rate_limit_first_wait_s
     hits_in_a_row = 0
     while pending:
         start, end = pending[0]
@@ -255,8 +259,8 @@ def embed_texts(
             usage.rate_limit_hits += 1
             usage.rate_limit_wait_s = round(usage.rate_limit_wait_s + delay, 1)
             time.sleep(delay)
-            delay = _next_wait(delay)
-            if hits_in_a_row >= SPLIT_AFTER_HITS and end - start > 1:
+            delay = _next_wait(delay, settings.rate_limit_max_wait_s)
+            if hits_in_a_row >= settings.split_after_hits and end - start > 1:
                 middle = (start + end) // 2
                 pending.popleft()
                 pending.appendleft((middle, end))
@@ -266,7 +270,7 @@ def embed_texts(
             continue
         pending.popleft()
         hits_in_a_row = 0
-        delay = RATE_LIMIT_FIRST_WAIT_S
+        delay = settings.rate_limit_first_wait_s
         latency = time.perf_counter() - began
         ordered = sorted(response.data, key=lambda d: d.index)
         if len(ordered) != len(batch):
@@ -280,7 +284,7 @@ def embed_texts(
             dimension=len(ordered[0].embedding) if ordered else None,
         )
         if log_every and usage.n_calls % log_every == 0:
-            print(
+            logger.info(
                 f"  embedded {usage.n_texts}/{len(texts)} texts in {usage.n_calls} calls, {usage.prompt_tokens} tokens; "
                 f"rate limit: {usage.rate_limit_hits} hits, {usage.rate_limit_wait_s} s waited, {usage.batch_splits} splits"
             )

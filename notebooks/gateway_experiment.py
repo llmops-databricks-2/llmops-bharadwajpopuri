@@ -29,7 +29,7 @@ from pathlib import Path
 from databricks.sdk import WorkspaceClient
 from loguru import logger
 
-from arxiv_curator.config import load_config
+from evidence_curator.config import load_config
 from evidence_curator.gateway import ChatResult, chat, gateway_client
 from evidence_curator.seed import seed_by_id
 from evidence_curator.trials import fetch_studies, flatten_study
