@@ -7,6 +7,7 @@ hand-built replies and traces: they are the definition of "the deployed App work
 is HTTP 200 is deliberately not enough to satisfy them.
 """
 
+import json
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
@@ -275,6 +276,37 @@ def _trace(tags: dict[str, str], tool_spans: list[str]) -> SimpleNamespace:
     spans = [SimpleNamespace(name="evidence_curator.chat", span_type=SpanType.AGENT)]
     spans += [SimpleNamespace(name=name, span_type=SpanType.TOOL) for name in tool_spans]
     return SimpleNamespace(info=SimpleNamespace(tags=tags), data=SimpleNamespace(spans=spans))
+
+
+def _tool_span(name: str, status: str, outputs: object) -> SimpleNamespace:
+    return SimpleNamespace(
+        name=name,
+        span_type=SpanType.TOOL,
+        outputs=outputs,
+        status=SimpleNamespace(status_code=SimpleNamespace(value=status)),
+    )
+
+
+def test_a_failed_tools_own_message_is_read_from_its_span_masked_and_once() -> None:
+    """The reply says which tool failed; the reason is on the span, as a dict or as the JSON text UC storage returns."""
+    denied = (
+        "PERMISSION_DENIED: User 0c4a7f33-9196-4ebb-a85f-136d714943f4 does not have SELECT on table "
+        "llmops_dev.someone.trials (asked by someone@example.com at https://dbc-1.cloud.databricks.com)"
+    )
+    spans = [
+        SimpleNamespace(name="evidence_curator.chat", span_type=SpanType.AGENT, outputs={"error": "not a tool"}),
+        _tool_span("search_papers", "OK", {"results": []}),
+        _tool_span("query_trials", "ERROR", {"error": denied, "tool": "query_trials"}),
+        _tool_span("query_trials", "ERROR", json.dumps({"error": denied})),
+        _tool_span("query_trials", "ERROR", "the server closed the connection"),
+    ]
+    trace = SimpleNamespace(data=SimpleNamespace(spans=spans))
+    assert release.tool_error_messages(trace) == [  # type: ignore[arg-type]
+        "query_trials: PERMISSION_DENIED: User 0c4a7f33… does not have SELECT on table llmops_dev.someone.trials "
+        "(asked by <user> at https://<workspace>)",
+        "query_trials: the server closed the connection",
+    ]
+    assert release.tool_error_messages(None) == []
 
 
 def test_the_trace_must_be_readable_and_describe_this_app_revision_and_tools() -> None:

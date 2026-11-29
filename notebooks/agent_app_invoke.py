@@ -22,7 +22,7 @@
 # MAGIC
 # MAGIC Run it from the repository root after a release has deployed the App:
 # MAGIC `uv run python notebooks/agent_app_invoke.py` (signed in with OAuth; an App refuses a PAT).
-# MAGIC `APPLY_GRANTS=true` first applies the three grants of the release job, for the case where the App
+# MAGIC `APPLY_GRANTS=true` first applies the grants of the release job, for the case where the App
 # MAGIC was deployed with `databricks bundle run evidence_curator_app` instead of the job.
 
 # COMMAND ----------
@@ -39,6 +39,7 @@ from loguru import logger
 from evidence_curator.app_permissions import (
     grant_app_secret_access,
     grant_genie_run,
+    grant_genie_table_access,
     grant_runtime_trace_access,
     runtime_principal,
 )
@@ -52,6 +53,7 @@ from evidence_curator.release import (
     reply_problems,
     start_app,
     stop_app,
+    tool_error_messages,
     trace_problems,
     wait_until_serving,
 )
@@ -151,6 +153,7 @@ if apply_grants:
         *grant_app_secret_access(w, cfg, app.service_principal_client_id),
         *grant_runtime_trace_access(w, cfg, actor),
         *(["CAN RUN on the Genie space"] if grant_genie_run(w, deployed_env.get("GENIE_SPACE_ID", ""), actor) else []),
+        *grant_genie_table_access(w, cfg, actor),
     ]
     logger.info(f"applied {len(granted)} grants")
     md(f"Grants applied by this run ({len(granted)}): {cell('; '.join(granted), 900)}.", "")
@@ -222,6 +225,9 @@ try:
     experiment = configure_tracing(cfg)
     first, second = (wait_for_trace(reply.trace_id) if reply.status == 200 else None for _, reply in replies)
     turn1 = replies[0][1]
+    problems += [
+        f"turn {turn}, {said}" for turn, trace in ((1, first), (2, second)) for said in tool_error_messages(trace)
+    ]
     problems += [
         f"trace of turn 1: {p}"
         for p in trace_problems(

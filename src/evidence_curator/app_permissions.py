@@ -101,13 +101,41 @@ def grant_runtime_trace_access(
     return granted
 
 
+# The tables the Genie space answers from: data_sources.tables in resources/genie_space.yml (tests keep them equal).
+GENIE_TABLES = ("drug_aliases", "trial_references", "trials")
+
+
+def grant_genie_table_access(workspace: WorkspaceClient, cfg: ProjectConfig, principal: str) -> list[str]:
+    """Let the acting service principal read the tables the Genie space queries; empty when nothing had to be granted.
+
+    `CAN RUN` on a space lets an identity ask; it does not let it see. Genie evaluates every query
+    with the asker's own Unity Catalog privileges, so without `SELECT` on the space's tables each
+    `query_trials` call comes back as an error, which is what the second release in dev showed. In
+    acc and prd the acting principal ran the job that created the tables and owns them; in dev the
+    tables are mine, so the grant is made here. Only the three tables of the space are granted,
+    not the schema.
+    """
+    if workspace.current_user.me().user_name == principal:
+        return []
+    granted = []
+    for table in GENIE_TABLES:
+        workspace.grants.update(
+            securable_type="table",
+            full_name=f"{cfg.full_schema_name}.{table}",
+            changes=[PermissionsChange(principal=principal, add=[Privilege.SELECT])],
+        )
+        granted.append(f"SELECT on {table}")
+    return granted
+
+
 def grant_genie_run(workspace: WorkspaceClient, space_id: str, principal: str) -> bool:
     """Let the acting service principal ask the Genie space; returns False when nothing had to be granted.
 
     The identity that deployed the space already manages it. In acc and prd that identity *is* the
     acting service principal, and adding a lower level for it would be noise at best; in dev the space
     is mine and the service principal needs `CAN RUN` to use the `query_trials` tool. The grant is
-    on the space only: the warehouse and the tables behind it are separate permissions.
+    on the space only: the tables behind it are `grant_genie_table_access`; the warehouse is reached
+    with the compute credentials Genie embeds from whoever configured the space.
     """
     if workspace.current_user.me().user_name == principal:
         return False

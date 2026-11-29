@@ -110,6 +110,29 @@ def test_genie_is_granted_to_the_acting_identity_unless_it_is_the_one_granting()
     as_itself.permissions.update.assert_not_called()  # it manages the space it deployed; no lower level is added
 
 
+def test_the_acting_identity_may_read_the_tables_genie_answers_from_unless_it_owns_them() -> None:
+    """CAN RUN lets an identity ask, not see: in dev the three tables are mine and SELECT is granted, one by one."""
+    workspace = MagicMock()
+    workspace.current_user.me.return_value = SimpleNamespace(user_name="me@example.com")
+    assert app_permissions.grant_genie_table_access(workspace, CFG, "runtime-sp") == [
+        "SELECT on drug_aliases",
+        "SELECT on trial_references",
+        "SELECT on trials",
+    ]
+    calls = [c.kwargs for c in workspace.grants.update.call_args_list]
+    assert [(c["securable_type"], c["full_name"]) for c in calls] == [
+        ("table", f"{CFG.full_schema_name}.{table}") for table in app_permissions.GENIE_TABLES
+    ]
+    for made in calls:
+        [change] = made["changes"]
+        assert change.principal == "runtime-sp" and change.add == [Privilege.SELECT]
+
+    as_itself = MagicMock()
+    as_itself.current_user.me.return_value = SimpleNamespace(user_name="runtime-sp")
+    assert app_permissions.grant_genie_table_access(as_itself, CFG, "runtime-sp") == []
+    as_itself.grants.update.assert_not_called()  # in acc and prd it created the tables and owns them
+
+
 def test_the_acting_identity_is_read_from_the_client_id_secret() -> None:
     """The ID comes from the environment's secret, with its value requested; an empty value is an error, not a principal."""
     workspace = MagicMock()

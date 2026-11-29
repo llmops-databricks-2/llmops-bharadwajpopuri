@@ -14,7 +14,7 @@
 # MAGIC | Step | What it does | As |
 # MAGIC |---|---|---|
 # MAGIC | 1 Evaluate | The `dev` and `regression` cases of `eval/cases.yml` through the agent, with the four code checks and the judge. The release stops if a gating check fails. | the job's identity |
-# MAGIC | 2 Grant | The App's service principal may read the two credential secrets; the acting service principal may write the trace tables and ask the Genie space. | the job's identity, which needs `MANAGE` on the schema |
+# MAGIC | 2 Grant | The App's service principal may read the two credential secrets; the acting service principal may write the trace tables, ask the Genie space and read the tables it answers from. | the job's identity, which needs `MANAGE` on the schema |
 # MAGIC | 3 Deploy | Start the App's compute, activate the source this bundle deploy uploaded. | the job's identity, which manages the App it deployed |
 # MAGIC | 4 Check | Wait until the App's process answers `/health`, then ask it the `release_check` cases; hold each reply and its trace to the case. | caller: the job's identity; inside the App: the acting service principal |
 # MAGIC | 5 Stop | Stop the App, whatever happened. | the job's identity |
@@ -42,6 +42,7 @@ from loguru import logger
 from evidence_curator.app_permissions import (
     grant_app_secret_access,
     grant_genie_run,
+    grant_genie_table_access,
     grant_runtime_trace_access,
     runtime_principal,
 )
@@ -66,6 +67,7 @@ from evidence_curator.release import (
     deploy_source,
     reply_problems,
     stop_app,
+    tool_error_messages,
     trace_problems,
     wait_until_serving,
 )
@@ -152,8 +154,9 @@ if failures:
 # MAGIC
 # MAGIC The bundle created the App and, with it, the App's own service principal. That principal reads
 # MAGIC two secrets at start-up and nothing else; the service principal whose credentials they hold is
-# MAGIC the one that acts, so the trace tables and the Genie space are granted to that one. All grants
-# MAGIC are additive and safe to repeat (`evidence_curator.app_permissions`).
+# MAGIC the one that acts, so the trace tables, the Genie space and the space's tables are granted to
+# MAGIC that one: Genie runs each query with the asker's own table privileges, `CAN RUN` alone answers
+# MAGIC nothing. All grants are additive and safe to repeat (`evidence_curator.app_permissions`).
 
 # COMMAND ----------
 
@@ -165,12 +168,14 @@ actor = runtime_principal(w, cfg)
 secret_grants = grant_app_secret_access(w, cfg, app_principal)
 trace_grants = grant_runtime_trace_access(w, cfg, actor)
 genie_granted = grant_genie_run(w, genie_space_id, actor)
+genie_tables = grant_genie_table_access(w, cfg, actor)
 summary["grants"] = {
     "app_service_principal": short(app_principal),
     "acting_service_principal": short(actor),
     "secrets": secret_grants,
     "trace_store": trace_grants,
     "genie_can_run": "granted" if genie_granted else "not needed: the job's identity is the acting principal",
+    "genie_tables": genie_tables or "not needed: the job's identity is the acting principal and owns the tables",
 }
 logger.info(f"Grants: {summary['grants']}")
 
@@ -220,11 +225,13 @@ try:
         request_id = f"release-{case['id']}-{uuid4().hex[:8]}"
         reply = call_app(app.url, app_name, token, case["question"], session_id=request_id, request_id=request_id)
         found = reply_problems(reply, case["expectations"])
+        failed_tools: list[str] = []
         if reply.status == 200:
             trace = wait_for_trace(reply.trace_id)
             found += trace_problems(
                 trace, reply.trace_id, app_name, git_sha, case["expectations"].get("tools_required")
             )
+            failed_tools = tool_error_messages(trace)  # the reply names the tools, the trace says why
         calls.append(
             {
                 "case": case["id"],
@@ -233,6 +240,7 @@ try:
                 "finish_reason": reply.custom_outputs.get("finish_reason"),
                 "tools": reply.custom_outputs.get("tools"),
                 "citations": reply.custom_outputs.get("citations"),
+                "tool_errors": failed_tools,
                 "trace_id": reply.trace_id,
                 "answer": preview(reply.text, 500),
                 "problems": found,

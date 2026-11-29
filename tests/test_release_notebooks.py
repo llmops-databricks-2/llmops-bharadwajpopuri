@@ -86,6 +86,7 @@ class Stage:
         patch(app_permissions, "grant_app_secret_access", self.record("grant:secrets", ["READ_SECRET on secret x"]))
         patch(app_permissions, "grant_runtime_trace_access", self.record("grant:traces", ["SELECT, MODIFY on t"]))
         patch(app_permissions, "grant_genie_run", self.record("grant:genie", True))
+        patch(app_permissions, "grant_genie_table_access", self.record("grant:genie-tables", ["SELECT on trials"]))
         patch(release, "deploy_source", self.deploy)
         patch(release, "start_app", self.start)
         patch(release, "app_token", lambda w, app: "token")
@@ -152,10 +153,13 @@ class Stage:
         text = "It enrolled 267 participants (NCT04844918)." if case == "follow-up" else ANSWERS[case]
         if self.fail == "answer" and case == "D2":
             text = "I could not search the papers."
+        failed = ["query_trials"] if self.fail == "tool" and case == "D4" else []
+        if failed:
+            text = "I am unable to retrieve registry information for that trial."
         outputs = {
             "finish_reason": "answer",
             "tools": tools,
-            "tool_errors": [],
+            "tool_errors": failed,
             "citations": [],
             "trace_id": f"tr-{case}",
         }
@@ -166,6 +170,8 @@ class Stage:
         if self.fail == "trace":
             return None
         tool = "search_papers" if trace_id == "tr-D2" else "query_trials"
+        denied = self.fail == "tool" and trace_id == "tr-D4"
+        tool_outputs = {"error": "PERMISSION_DENIED: no SELECT on table llmops_acc.someone.trials"} if denied else {}
         spans = [
             SimpleNamespace(
                 span_id="1", parent_id=None, name="invoke_handler", span_type=SpanType.UNKNOWN, start_time_ns=1,
@@ -179,8 +185,8 @@ class Stage:
             ),
             SimpleNamespace(
                 span_id="3", parent_id="1", name=tool, span_type=SpanType.TOOL, start_time_ns=3,
-                end_time_ns=1_000_003, inputs={}, outputs={}, attributes={},
-                status=SimpleNamespace(status_code=SimpleNamespace(value="OK")),
+                end_time_ns=1_000_003, inputs={}, outputs=tool_outputs, attributes={},
+                status=SimpleNamespace(status_code=SimpleNamespace(value="ERROR" if denied else "OK")),
             ),
         ]  # fmt: skip
         info = SimpleNamespace(
@@ -205,7 +211,7 @@ RELEASE_PARAMETERS = {
 }
 DEV_SOURCE = "/Workspace/Users/someone@example.com/.bundle/dev/x/files"
 EVALUATED = ["runtime:ddl=True", "evaluate:10"]
-GRANTED = ["grant:secrets", "grant:traces", "grant:genie"]
+GRANTED = ["grant:secrets", "grant:traces", "grant:genie", "grant:genie-tables"]
 DEPLOYED = ["deploy:/Workspace/x/versions/abc1234/files:acc:abc1234"]
 
 
@@ -222,6 +228,8 @@ def test_a_release_evaluates_grants_deploys_checks_and_stops_in_that_order(
     assert "app_state" not in summary  # read only when the App does not serve
     assert summary["evaluation"]["gate"] == ["completed", "citations_from_evidence"]
     assert summary["grants"]["app_service_principal"] == "aaaaaaaa…"  # shortened: the log of a public repository
+    assert summary["grants"]["genie_tables"] == ["SELECT on trials"]
+    assert [call["tool_errors"] for call in summary["calls"]] == [[], []]
     assert [call["http_status"] for call in summary["calls"]] == [200, 200]
     report = json.dumps(summary)
     assert "token" not in report and "example.com" not in report and "https://" not in report
@@ -266,6 +274,22 @@ def test_an_app_that_is_running_but_not_serving_is_asked_nothing_and_its_state_i
     assert report["deployment"]["source_code_path"] == "/Workspace/Users/<user>/.bundle/dev/x/files"
 
 
+def test_a_tool_that_failed_inside_the_app_is_reported_with_its_own_reason(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The second release in dev: HTTP 200, a polite answer, and query_trials denied. The summary must say by what."""
+    stage = Stage(monkeypatch, tmp_path, RELEASE_PARAMETERS)
+    stage.fail = "tool"
+    with pytest.raises(RuntimeError, match="did not pass its check") as raised:
+        runpy.run_path(str(RELEASE_NOTEBOOK))
+    report = json.loads(str(raised.value).split("\n", 1)[1])
+    d2, d4 = report["calls"]
+    assert d2["problems"] == [] and d2["tool_errors"] == []
+    assert d4["tool_errors"] == ["query_trials: PERMISSION_DENIED: no SELECT on table llmops_acc.someone.trials"]
+    assert any("tools returned an error: ['query_trials']" in problem for problem in d4["problems"])
+    assert stage.events[-1] == "stop"
+
+
 def test_the_release_job_refuses_to_run_without_the_bundle_parameters(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -304,7 +328,7 @@ def test_the_invoke_notebook_writes_the_log_then_fails_when_the_answer_does_not_
         runpy.run_path(str(INVOKE_NOTEBOOK))
     assert stage.events == [*GRANTED, "start", "health", "call:D2", "call:follow-up", "stop"]
     text = (tmp_path / "docs" / "agent_app_log.md").read_text()
-    assert "- turn 1: required_content: missing citations" in text and "Grants applied by this run (3)" in text
+    assert "- turn 1: required_content: missing citations" in text and "Grants applied by this run (4)" in text
 
 
 def test_the_invoke_notebook_records_an_app_that_does_not_serve_stops_it_and_fails(

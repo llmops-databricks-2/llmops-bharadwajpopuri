@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 import yaml
 
-from evidence_curator import release
+from evidence_curator import app_permissions, release
 from evidence_curator.config import ENVIRONMENTS, ProjectConfig
 from evidence_curator.evaluation import load_cases
 
@@ -124,3 +124,10 @@ def test_the_cases_asked_of_the_deployed_app_need_both_tools() -> None:
     needed = {tool for case in checked for tool in case["expectations"]["tools_required"]}
     assert needed == {"search_papers", "query_trials"}
     assert all(case["expectations"].get("must_cite") for case in checked)
+
+
+def test_the_tables_granted_for_genie_are_the_tables_of_the_space() -> None:
+    """Two places name the space's tables: the bundle, which builds the space, and the grant. They must not drift."""
+    space = _resources("resources/genie_space.yml")["genie_spaces"]["evidence-curator-space"]
+    tables = [table["identifier"] for table in space["serialized_space"]["data_sources"]["tables"]]
+    assert tables == [f"${{var.catalog}}.${{var.schema}}.{name}" for name in app_permissions.GENIE_TABLES]

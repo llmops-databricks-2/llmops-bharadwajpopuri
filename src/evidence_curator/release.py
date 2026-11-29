@@ -28,6 +28,7 @@ Nothing here prints or logs a token.
 import contextlib
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -45,6 +46,7 @@ APP_COMMAND = ["uv", "run", "start-server"]  # the [project.scripts] entry point
 ENV_VARIABLE = "EVIDENCE_CURATOR_ENV"
 TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"
 RETURN_TRACE_HEADER = "x-mlflow-return-trace-id"  # MLflow's AgentServer then adds metadata.trace_id to the reply
+_UUID = re.compile(r"\b([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
 HEALTH_PATH = "/health"  # MLflow's AgentServer answers {"status": "healthy"} here as soon as it listens
 
 
@@ -343,6 +345,34 @@ def reply_problems(reply: AppReply, expectations: dict[str, Any]) -> list[str]:
     if not reply.trace_id:
         problems.append("the reply names no trace: tracing is disabled in the App")
     return problems
+
+
+def tool_error_messages(trace: Trace | None, limit: int = 400) -> list[str]:
+    """Return what each failed tool call said, read from the trace's TOOL spans; one line per distinct message.
+
+    The reply names the tools that returned an error and nothing more, by design: the message can
+    hold table and principal names and belongs in the trace. The release check reads the trace
+    anyway, and "query_trials failed" without the reason costs a second run to diagnose. Messages
+    are masked (identities, hosts, credentials), IDs are cut to their first eight characters, and
+    each is bounded.
+    """
+    messages: list[str] = []
+    for span in trace.data.spans if trace is not None else []:
+        code = getattr(getattr(span, "status", None), "status_code", None)
+        if span.span_type != SpanType.TOOL or str(getattr(code, "value", code)).upper() != "ERROR":
+            continue
+        outputs = span.outputs
+        if isinstance(outputs, str):
+            try:
+                outputs = json.loads(outputs)
+            except json.JSONDecodeError:
+                outputs = {"error": outputs}
+        error = outputs.get("error") if isinstance(outputs, dict) else outputs
+        text = _UUID.sub(r"\1…", mask(" ".join(str(error or "no message on the span").split())))
+        line = f"{span.name}: {preview(text, limit)}"
+        if line not in messages:
+            messages.append(line)
+    return messages
 
 
 def trace_problems(
