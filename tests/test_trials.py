@@ -21,6 +21,7 @@ from evidence_curator.trials import (
     columns_of,
     flatten_study,
     rows_in_schema_order,
+    snapshot_complete,
     studies_url,
     study_references,
 )
@@ -199,3 +200,17 @@ def test_studies_url_pins_fields_and_ids() -> None:
     assert "filter.ids=NCT03548935%2CNCT04184622" in url
     assert "protocolSection.referencesModule" in url
     assert "pageSize=50" in url
+
+
+def test_the_snapshot_is_complete_only_when_all_three_tables_hold_it() -> None:
+    """Initialization loads a fresh or half-written schema and leaves a complete snapshot untouched."""
+    complete = {"trials": len(SEED_TRIALS), "trial_references": 184, "drug_aliases": 19}
+    assert snapshot_complete(complete, expected_trials=len(SEED_TRIALS)) is True
+    assert snapshot_complete(dict.fromkeys(complete), expected_trials=len(SEED_TRIALS)) is False  # fresh schema
+    assert (
+        snapshot_complete({**complete, "trials": len(SEED_TRIALS) - 1}, len(SEED_TRIALS)) is False
+    )  # seed list changed
+    assert (
+        snapshot_complete({**complete, "trial_references": 0}, len(SEED_TRIALS)) is False
+    )  # a load that stopped halfway
+    assert snapshot_complete({**complete, "drug_aliases": None}, len(SEED_TRIALS)) is False

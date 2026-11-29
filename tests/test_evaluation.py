@@ -273,3 +273,30 @@ def test_evaluate_runs_the_cases_through_the_checks_and_reports_per_case(
     assert evaluation.superficial_passes(rows) == ["BAD1"]
     trace = mlflow.get_trace(bad["trace_id"])
     assert trace.info.client_request_id.startswith("eval-BAD1-") and trace.info.tags["finish_reason"] == "answer"
+
+
+# ----------------------------------------------------------------------------- the release gate
+
+
+def _row(case_id: str, **values: object) -> dict[str, Any]:
+    checks = {name: {"value": value, "rationale": f"{name} rationale"} for name, value in values.items()}
+    return {"case_id": case_id, "trace_id": "t", "checks": checks}
+
+
+def test_the_release_gate_reads_only_its_checks_and_treats_a_missing_verdict_as_failed() -> None:
+    """Invariants gate, quality scores inform: a failing judge passes the gate, an unmeasured gating check does not."""
+    passing = _row("D1", completed=True, citations_from_evidence=True, routed_as_expected=False, evidence_fidelity="no")
+    assert evaluation.GATE_CHECKS == ("completed", "citations_from_evidence")
+    assert evaluation.gate_failures([passing]) == []
+    invented = _row("D2", completed=True, citations_from_evidence=False)
+    unfinished = _row("D3", completed=None, citations_from_evidence=True)
+    unmeasured = {"case_id": "D4", "trace_id": "t", "checks": {"completed": {"value": True, "rationale": ""}}}
+    assert evaluation.gate_failures([passing, invented, unfinished, unmeasured]) == [
+        "D2 citations_from_evidence: citations_from_evidence rationale",
+        "D3 completed: completed rationale",
+        "D4 citations_from_evidence: the check returned no value",
+    ]
+    assert evaluation.gate_failures([]) == ["no case was evaluated"]  # nothing measured is not a pass
+    assert evaluation.gate_failures([passing], gate_checks=("routed_as_expected",)) == [
+        "D1 routed_as_expected: routed_as_expected rationale"
+    ]

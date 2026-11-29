@@ -8,10 +8,19 @@
 # lists are sorted by id, column_configs are sorted by column_name, and data_sources.tables are
 # sorted by identifier (the API rejects the space otherwise: INVALID_PARAMETER_VALUE). The catalog and schema come
 # from the bundle variables, so the acc and prd targets point the space at their own catalogs.
+#
+# Genie also checks that the tables exist when the space is created. In a fresh environment they do
+# not, so the space waits for the job run that loads them (resources/initialize_data.yml):
+# lifecycle.depends_on orders resources within one deploy, which a task-level depends_on cannot.
+# Who may ask the space is granted by the release job (evidence_curator.app_permissions), not here:
+# the acting service principal's ID is read from a secret of the environment at release time.
 resources:
   genie_spaces:
     evidence-curator-space:
       title: evidence-curator-space-${bundle.target}
+      lifecycle:
+        depends_on:
+          - resource: job_runs.initialize-tables
       description: Ask about the 30 GLP-1 obesity trials of the Evidence Curator (semaglutide, tirzepatide, liraglutide), their registry fields, linked publications and drug aliases.
       warehouse_id: "${var.warehouse_id}"
       serialized_space:

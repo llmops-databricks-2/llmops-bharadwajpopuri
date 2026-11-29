@@ -22,6 +22,7 @@ The intended access to the trace tables is written down in docs/trace_permission
 import json
 import os
 import re
+import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -181,6 +182,32 @@ def tool_output(result: str) -> object:
         return json.loads(result)
     except (TypeError, json.JSONDecodeError):
         return result
+
+
+# ---------------------------------------------------------------------- reading a trace back
+
+
+def wait_for_trace(trace_id: str | None, wait_s: float = 90.0, poll_s: float = 5.0) -> Trace | None:
+    """Read a trace back from the store, allowing for the delay before spans appear in the Unity Catalog tables.
+
+    Returns None when the trace cannot be read within `wait_s`: a missing ID, a trace that was never
+    written (the writer lacks `MODIFY` on the tables) or a reader without `SELECT` all look the same
+    from here, which is why the release check treats None as a failure and names the three causes.
+    """
+    if not trace_id:
+        return None
+    mlflow.flush_trace_async_logging()
+    deadline = time.monotonic() + wait_s
+    while True:
+        try:
+            trace = mlflow.get_trace(trace_id, silent=True)
+        except Exception:  # noqa: BLE001 - not there yet, or not readable; the caller decides what None means
+            trace = None
+        if trace is not None and trace.data.spans:
+            return trace
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(poll_s)
 
 
 # ---------------------------------------------------------------------- sharing a trace

@@ -19,6 +19,12 @@ import yaml
 from pydantic import BaseModel, Field
 
 ENVIRONMENTS = ("dev", "acc", "prd")
+# The two Unity Catalog secrets the course provisioned in every environment's schema: the application ID and
+# the OAuth secret of that environment's service principal. The deployed App reads them at start-up
+# (agent_server.auth) and the release job grants the App's own identity access to exactly these two
+# (evidence_curator.app_permissions).
+CLIENT_ID_SECRET = "databricks_client_id"
+CLIENT_SECRET_SECRET = "databricks_client_secret"
 SHARED_KEYS = ("usage_policy_id", "gateway", "search", "agent")
 
 
@@ -68,6 +74,7 @@ class ProjectConfig(BaseModel):
     warehouse_id: str = Field(..., description="Warehouse ID")
     genie_space_id: str | None = Field(None, description="Genie space ID for MCP integration")
     lakebase_instance: str | None = Field(None, description="Lakebase project provisioned for this student")
+    agent_app_name: str | None = Field(None, description="Databricks App that serves the agent in this environment")
     usage_policy_id: str | None = Field(None, description="Usage policy to set on every serverless resource")
     gateway: GatewaySettings = Field(default_factory=GatewaySettings)
     search: SearchSettings = Field(default_factory=SearchSettings)
@@ -105,6 +112,10 @@ class ProjectConfig(BaseModel):
         """`catalog.schema.volume`."""
         return f"{self.catalog}.{self.schema}.{self.volume}"
 
+    def secret_name(self, key: str) -> str:
+        """Return the three-part name of a Unity Catalog secret in this environment's schema."""
+        return f"{self.catalog}.{self.db_schema}.{key}"
+
 
 def load_config(config_path: str = "project_config.yml", env: str = "dev") -> ProjectConfig:
     """Load the configuration, searching up to three directories up for a relative path (notebooks run below the root)."""
@@ -122,3 +133,18 @@ def load_config(config_path: str = "project_config.yml", env: str = "dev") -> Pr
 def get_env() -> str:
     """Return the environment name from `ENV`, `dev` by default."""
     return os.getenv("ENV", "dev")
+
+
+def parameter(name: str, default: str = "") -> str:
+    """Read a job parameter: a notebook widget in a Databricks job, the upper-cased environment variable elsewhere.
+
+    The same notebook then runs as a job task (parameters from the bundle) and from a terminal
+    (`GENIE_SPACE_ID=... uv run python notebooks/...`). An empty value falls back to the default.
+    """
+    try:
+        from databricks.sdk.runtime import dbutils
+
+        dbutils.widgets.text(name, default)
+        return dbutils.widgets.get(name) or default
+    except Exception:  # noqa: BLE001 - no notebook context
+        return os.environ.get(name.upper(), default)

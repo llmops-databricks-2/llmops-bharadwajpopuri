@@ -14,7 +14,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -219,6 +219,21 @@ def study_references(study: dict[str, Any], retrieved_at: datetime) -> list[dict
         for ref in references
         if ref.get("pmid")
     ]
+
+
+def snapshot_complete(row_counts: Mapping[str, int | None], expected_trials: int) -> bool:
+    """Decide from the tables' row counts whether the registry snapshot is already loaded.
+
+    `row_counts` maps `trials`, `trial_references` and `drug_aliases` to their row count, or None
+    for a table that does not exist. Complete means all three exist, `trials` holds exactly the
+    pinned trials, and the other two are not empty; anything else (a fresh schema, a half-written
+    load, a seed list that has since changed) is loaded again.
+    """
+    return (
+        row_counts.get("trials") == expected_trials
+        and bool(row_counts.get("trial_references"))
+        and bool(row_counts.get("drug_aliases"))
+    )
 
 
 def alias_rows() -> list[dict[str, Any]]:

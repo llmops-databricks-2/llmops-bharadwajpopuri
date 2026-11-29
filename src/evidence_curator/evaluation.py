@@ -38,6 +38,11 @@ from evidence_curator.agent import AgentResponse, EvidenceCuratorAgent, citation
 from evidence_curator.memory import LakebaseMemory
 
 SPLITS = ("dev", "regression", "holdout")
+# The checks a release may not fail (lecture 5). Both are invariants rather than quality scores: a turn that
+# ends without an answer, and a cited source that no tool returned. Routing, required content and the judge
+# varied between two runs of unchanged code on 2026-11-18, so they are reported with every release and decide
+# nothing on their own.
+GATE_CHECKS = ("completed", "citations_from_evidence")
 EVIDENCE_CHARS = 30000  # evidence passed to the judge; a turn's tool results beyond this are cut and marked
 JUDGE_NAME = "evidence_fidelity"
 
@@ -304,3 +309,21 @@ def superficial_passes(rows: list[dict[str, Any]], shallow: str = "completed", d
         for row in rows
         if passed(row["checks"][shallow]["value"]) is True and passed(row["checks"][deep]["value"]) is False
     ]
+
+
+def gate_failures(rows: list[dict[str, Any]], gate_checks: tuple[str, ...] = GATE_CHECKS) -> list[str]:
+    """Return one line per reason the evaluated cases do not pass the release gate; empty when they do.
+
+    A check that returned no value counts as failed, and so does an evaluation with no cases: a
+    gate that passes because nothing was measured is not a gate.
+    """
+    if not rows:
+        return ["no case was evaluated"]
+    failures = []
+    for row in rows:
+        for name in gate_checks:
+            check = row["checks"].get(name) or {}
+            if passed(check.get("value")) is not True:
+                reason = check.get("rationale") or "the check returned no value"
+                failures.append(f"{row['case_id']} {name}: {reason}")
+    return failures
