@@ -1,0 +1,38 @@
+# Releases the bundle to acceptance and then to production: the same reusable workflow twice, and
+# production only after acceptance succeeded (`needs`) and a reviewer approved the `prd` GitHub
+# environment (a setting of the repository, not of this file: Settings > Environments > prd >
+# Required reviewers).
+#
+# Started by hand only: Actions > cd > Run workflow. GitHub offers that button once this file is
+# on the default branch. The usual next step is to release on every merge to main; that trigger
+# is left commented out so that a release never happens unintentionally while the pipeline is
+# still being tried out.
+name: cd
+
+on:
+  workflow_dispatch:
+  # push:
+  #   branches: [main]
+
+# One release at a time; a second one waits instead of cancelling the first halfway.
+concurrency:
+  group: databricks-release
+  cancel-in-progress: false
+
+# id-token lets a job ask GitHub for a signed identity token, which the Databricks CLI exchanges
+# for a short-lived OAuth token (workload identity federation): no Databricks secret is stored here.
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  acc:
+    uses: ./.github/workflows/deploy-environment.yml
+    with:
+      target: acc
+
+  prd:
+    needs: acc
+    uses: ./.github/workflows/deploy-environment.yml
+    with:
+      target: prd

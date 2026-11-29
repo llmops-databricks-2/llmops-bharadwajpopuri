@@ -1,12 +1,18 @@
 # Checks every pull request and every push to main: the package and its dev tools installed with
 # uv, the pre-commit hooks (hygiene and ruff), then the tests under tests/.
 # Actions are pinned by commit SHA; the tag is kept in the comment for the next bump.
+#
+# The install is `--locked`: it fails when uv.lock no longer matches pyproject.toml. The deployed
+# App installs from uv.lock (lecture 5), so the versions these checks run on are the versions that
+# are served, and a dependency changed without `uv lock` is caught here rather than at start-up.
+# Releasing is a separate, manually started workflow (cd.yml).
 name: ci
 
 on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,6 +29,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
-      - run: uv sync --extra ci
+      - run: uv sync --locked --extra ci
       - run: uv run pre-commit run --all-files --show-diff-on-failure
       - run: uv run pytest
