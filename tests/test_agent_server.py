@@ -115,3 +115,29 @@ def test_the_entry_point_serves_the_responses_api_on_the_handlers_module(monkeyp
         assert module.server.agent_type == "ResponsesAgent" and callable(module.main)
     finally:
         sys.modules.pop("agent_server.start_server", None)
+
+
+@pytest.mark.parametrize(
+    ("platform_port", "argv", "bound"), [("8123", [], 8123), (None, [], 8000), ("8123", ["--port", "9000"], 9000)]
+)
+def test_the_server_listens_on_the_port_the_platform_names_on_all_interfaces(
+    monkeypatch: pytest.MonkeyPatch, platform_port: str | None, argv: list[str], bound: int
+) -> None:
+    """`DATABRICKS_APP_PORT` decides, 8000 without it, an explicit `--port` wins: a process elsewhere is a 502."""
+    monkeypatch.setitem(sys.modules, "agent_server.agent", SimpleNamespace())
+    monkeypatch.delitem(sys.modules, "agent_server.start_server", raising=False)
+    module = importlib.import_module("agent_server.start_server")
+    run = MagicMock()
+    monkeypatch.setattr(server.uvicorn, "run", run)
+    monkeypatch.setattr(sys, "argv", ["start-server", *argv])
+    if platform_port is None:
+        monkeypatch.delenv("DATABRICKS_APP_PORT", raising=False)
+    else:
+        monkeypatch.setenv("DATABRICKS_APP_PORT", platform_port)
+    try:
+        module.main()
+        run.assert_called_once_with(
+            "agent_server.start_server:app", host="0.0.0.0", port=bound, workers=1, reload=False
+        )
+    finally:
+        sys.modules.pop("agent_server.start_server", None)

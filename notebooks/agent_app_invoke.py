@@ -15,7 +15,7 @@
 # MAGIC | Part | What it does | Homework evidence |
 # MAGIC |---|---|---|
 # MAGIC | A | Reads the App: compute, the active deployment and the environment it was deployed with; names the three identities | the App uses the intended Genie space and environment |
-# MAGIC | B | Starts the compute, which resumes the active deployment (no new code) | start is not deploy |
+# MAGIC | B | Starts the compute, which resumes the active deployment (no new code), and waits for `GET /health` | start is not deploy, and a started App is not yet a serving one |
 # MAGIC | C | Two requests in one session through the Responses API, with an OAuth token | HTTP status, the answer's content |
 # MAGIC | D | Reads both traces back from Unity Catalog: spans, tags, the session | the request's trace and its tool execution |
 # MAGIC | E | Stops the App | no compute left running |
@@ -44,7 +44,17 @@ from evidence_curator.app_permissions import (
 )
 from evidence_curator.config import load_config, parameter
 from evidence_curator.evaluation import load_cases
-from evidence_curator.release import AppReply, app_token, call_app, reply_problems, start_app, stop_app, trace_problems
+from evidence_curator.release import (
+    AppReply,
+    app_state,
+    app_token,
+    call_app,
+    reply_problems,
+    start_app,
+    stop_app,
+    trace_problems,
+    wait_until_serving,
+)
 from evidence_curator.reporting import preserve_observations
 from evidence_curator.tracing import configure_tracing, mask, sanitize_trace, span_rows, wait_for_trace
 
@@ -56,6 +66,10 @@ LOG = DOCS / "agent_app_log.md"
 FOLLOW_UP = "And how many participants did that trial enroll?"
 
 log: list[str] = []
+
+
+class AppNotServing(RuntimeError):
+    """The App was started but its process does not answer: a finding of this run, after which nothing can be asked."""
 
 
 def md(*lines: str) -> None:
@@ -158,14 +172,26 @@ try:
     app = start_app(w, app_name)
     state = app.app_status.state.value if app.app_status and app.app_status.state else "?"
     logger.info(f"started: compute {app.compute_status.state.value}, application {state}")
+    token = app_token(w, app)
+    serving = wait_until_serving(app.url, token)
+    logger.info(f"GET /health: healthy {serving.healthy} after {serving.seconds:.0f} s, {serving.attempts} attempts")
     md(
         "## B. Start",
         "",
         f"`start_and_wait` resumed deployment `{active.deployment_id}`: compute `{app.compute_status.state.value}`, "
-        f"application `{state}`. No source was uploaded or activated by this run.",
+        f"application `{state}`. No source was uploaded or activated by this run. That state says the command was "
+        "started; whether the process listens is a separate question, asked of `GET /health`: "
+        + (
+            f"it answered 200 after {serving.seconds:.0f} s ({serving.attempts} attempts)."
+            if serving.healthy
+            else f"**it did not answer 200** within {serving.seconds:.0f} s (last: "
+            f"{serving.last_status or serving.last_error or 'no response'}). The platform reports "
+            f"`{cell(app_state(w, app_name), 500)}`."
+        ),
         "",
     )
-    token = app_token(w, app)
+    if not serving.healthy:
+        raise AppNotServing(serving.problem())
     for turn, question in enumerate((case["question"], FOLLOW_UP), start=1):
         reply = call_app(app.url, app_name, token, question, session_id=session_id, request_id=f"{session_id}-{turn}")
         replies.append((question, reply))
@@ -247,6 +273,8 @@ try:
             problems.append(f"trace of turn 2 is in session {follow_up['session']!r}, expected {session_id!r}")
         if not carried:
             problems.append("turn 2 loaded no history: session memory did not carry the first turn through the App")
+except AppNotServing as finding:
+    problems.append(str(finding))  # recorded, the App is stopped below and the log is still written
 finally:
     if stop_after:
         stopped = stop_app(w, app_name)

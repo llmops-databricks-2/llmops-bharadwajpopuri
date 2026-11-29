@@ -16,7 +16,7 @@
 # MAGIC | 1 Evaluate | The `dev` and `regression` cases of `eval/cases.yml` through the agent, with the four code checks and the judge. The release stops if a gating check fails. | the job's identity |
 # MAGIC | 2 Grant | The App's service principal may read the two credential secrets; the acting service principal may write the trace tables and ask the Genie space. | the job's identity, which needs `MANAGE` on the schema |
 # MAGIC | 3 Deploy | Start the App's compute, activate the source this bundle deploy uploaded. | the job's identity, which manages the App it deployed |
-# MAGIC | 4 Check | Ask the running App the `release_check` cases; hold each reply and its trace to the case. | caller: the job's identity; inside the App: the acting service principal |
+# MAGIC | 4 Check | Wait until the App's process answers `/health`, then ask it the `release_check` cases; hold each reply and its trace to the case. | caller: the job's identity; inside the App: the acting service principal |
 # MAGIC | 5 Stop | Stop the App, whatever happened. | the job's identity |
 # MAGIC
 # MAGIC The job's identity is whoever deployed the bundle: me in dev, the environment's service principal
@@ -60,15 +60,17 @@ from evidence_curator.evaluation import (
 )
 from evidence_curator.release import (
     app_environment,
+    app_state,
     app_token,
     call_app,
     deploy_source,
     reply_problems,
     stop_app,
     trace_problems,
+    wait_until_serving,
 )
 from evidence_curator.serving import build_runtime
-from evidence_curator.tracing import configure_tracing, preview, wait_for_trace
+from evidence_curator.tracing import configure_tracing, mask, preview, wait_for_trace
 
 nest_asyncio.apply()
 env = parameter("env", "dev")
@@ -178,12 +180,18 @@ logger.info(f"Grants: {summary['grants']}")
 # MAGIC ## 3–5. Deploy, check, stop
 # MAGIC
 # MAGIC `deploy_source` starts stopped compute and then activates the uploaded source: starting alone
-# MAGIC would resume the previous release. Each `release_check` case is then asked of the running App
-# MAGIC in its own session, with a request ID, and three things are checked apart: the service (HTTP
-# MAGIC 200), the answer (the case's code checks, and no tool error), the trace (readable in this
-# MAGIC environment's store, tagged with this App and revision, with the tool spans the case needs).
-# MAGIC The App is stopped in `finally`: a production release would leave a verified App running, a
-# MAGIC course App that runs costs money.
+# MAGIC would resume the previous release. It returns when the platform reports the App as RUNNING,
+# MAGIC which means the command was started, not that the process listens: the first release in dev
+# MAGIC was RUNNING and answered 502 to both questions. So the check first waits for `GET /health`
+# MAGIC (`wait_until_serving`). If that never answers, no question is asked, and the platform's view of
+# MAGIC the App is recorded before the stop erases it; the process's own reason is in the App's log,
+# MAGIC which this job cannot read and which is gone once the App is stopped.
+# MAGIC
+# MAGIC Each `release_check` case is then asked of the running App in its own session, with a request
+# MAGIC ID, and three things are checked apart: the service (HTTP 200), the answer (the case's code
+# MAGIC checks, and no tool error), the trace (readable in this environment's store, tagged with this
+# MAGIC App and revision, with the tool spans the case needs). The App is stopped in `finally`: a
+# MAGIC production release would leave a verified App running, a course App that runs costs money.
 
 # COMMAND ----------
 
@@ -191,11 +199,24 @@ problems: list[str] = []
 calls: list[dict[str, Any]] = []
 try:
     deployment = deploy_source(w, app_name, source_code_path, app_environment(env, genie_space_id, git_sha))
-    summary["deployment"] = {"id": deployment.deployment_id, "source_code_path": source_code_path}
-    logger.info(f"Deployment {deployment.deployment_id} is serving")
+    # In dev the uploaded files sit in the deployer's user folder: the summary is published, the name is not.
+    summary["deployment"] = {"id": deployment.deployment_id, "source_code_path": mask(source_code_path)}
+    logger.info(f"Deployment {deployment.deployment_id} is reported as running")
     app = w.apps.get(name=app_name)
     token = app_token(w, app)
-    for case in [c for c in load_cases(CASES) if c.get("release_check")]:
+    serving = wait_until_serving(app.url, token)
+    summary["serving"] = {
+        "healthy": serving.healthy,
+        "seconds": round(serving.seconds),
+        "attempts": serving.attempts,
+        "last_status": serving.last_status,
+    }
+    logger.info(f"GET /health: {summary['serving']}")
+    if not serving.healthy:
+        summary["app_state"] = app_state(w, app_name)
+        problems.append(str(serving.problem()))
+        logger.error(f"The App does not serve; the platform reports {summary['app_state']}")
+    for case in [c for c in load_cases(CASES) if c.get("release_check") and serving.healthy]:
         request_id = f"release-{case['id']}-{uuid4().hex[:8]}"
         reply = call_app(app.url, app_name, token, case["question"], session_id=request_id, request_id=request_id)
         found = reply_problems(reply, case["expectations"])
@@ -219,7 +240,7 @@ try:
         )
         logger.info(f"{case['id']}: HTTP {reply.status}, {found or 'no problems'}\n{reply.text}")
         problems += [f"{case['id']}: {problem}" for problem in found]
-    if not calls:
+    if serving.healthy and not calls:
         problems.append("no case in eval/cases.yml is marked release_check: the App was deployed and never asked")
 finally:
     if stop_after:

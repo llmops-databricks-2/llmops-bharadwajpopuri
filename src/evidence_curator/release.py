@@ -7,8 +7,11 @@ two with the Apps SDK, the way `databricks bundle run <app>` does from a termina
 notebook cannot run the CLI: start stopped compute, wait for whatever deployment that resumes, then
 activate the given source path with the command and environment of `resources/agent_app.yml`.
 
-The check afterwards looks at three outcomes separately, because each can fail alone:
+The check afterwards looks at four outcomes separately, because each can fail alone:
 
+0. **Process**: the App's process answers `GET /health` (`wait_until_serving`). A finished
+   deployment and the status RUNNING mean that the platform started the command, not that anything
+   listens on the App's port: the first release in dev was RUNNING and answered 502 to everything.
 1. **Service**: the App answers the request with HTTP 200 (`call_app`).
 2. **Answer**: the reply is an answer to the question, not a limit notice or a tool failure in
    polite words. `reply_problems` holds the reply to the reviewed case the question came from,
@@ -25,6 +28,7 @@ Nothing here prints or logs a token.
 import contextlib
 import json
 import os
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -35,12 +39,13 @@ from databricks.sdk.service.apps import App, AppDeployment, ApplicationState, Co
 from mlflow.entities import SpanType, Trace
 
 from evidence_curator.evaluation import completed, required_content, routed_as_expected
-from evidence_curator.tracing import preview
+from evidence_curator.tracing import mask, preview
 
 APP_COMMAND = ["uv", "run", "start-server"]  # the [project.scripts] entry point; uv installs from uv.lock first
 ENV_VARIABLE = "EVIDENCE_CURATOR_ENV"
 TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"
 RETURN_TRACE_HEADER = "x-mlflow-return-trace-id"  # MLflow's AgentServer then adds metadata.trace_id to the reply
+HEALTH_PATH = "/health"  # MLflow's AgentServer answers {"status": "healthy"} here as soon as it listens
 
 
 def app_environment(env: str, genie_space_id: str, git_sha: str) -> dict[str, str]:
@@ -84,7 +89,10 @@ def start_app(workspace: WorkspaceClient, app_name: str) -> App:
 def deploy_source(
     workspace: WorkspaceClient, app_name: str, source_code_path: str, environment: dict[str, str]
 ) -> AppDeployment:
-    """Activate the source at `source_code_path` on the App and wait until it serves; raises if it does not.
+    """Activate the source at `source_code_path` on the App and wait until the platform reports it running.
+
+    Raises when the deployment fails or the App is not RUNNING afterwards. RUNNING is the platform's
+    word for "the command was started"; whether the process answers is `wait_until_serving`'s question.
 
     The path is given explicitly on every deployment: a new App has no previous source path to
     fall back on, and an explicit path is also what makes a rollback (deploy the folder of an
@@ -121,6 +129,32 @@ def stop_app(workspace: WorkspaceClient, app_name: str) -> bool:
     return True
 
 
+def app_state(workspace: WorkspaceClient, app_name: str) -> dict[str, str]:
+    """Return what the platform says about the App now: each state with its message, identities and hosts masked.
+
+    Read before the App is stopped when it did not serve: "RUNNING" next to a 502 and "CRASHED" with
+    a message are different findings, and after the stop both read STOPPED.
+    """
+    app = workspace.apps.get(name=app_name)
+
+    def described(status: object) -> str:
+        if status is None:
+            return "unknown"
+        state = getattr(status, "state", None)
+        message = " ".join((getattr(status, "message", None) or "").split())
+        name = str(getattr(state, "value", state))
+        return f"{name}: {preview(mask(message), 300)}" if message else name
+
+    states = {"compute": described(app.compute_status), "application": described(app.app_status)}
+    for label, deployment in (
+        ("active_deployment", app.active_deployment),
+        ("pending_deployment", app.pending_deployment),
+    ):
+        if deployment is not None:
+            states[label] = described(deployment.status)
+    return states
+
+
 # ---------------------------------------------------------------------- calling the App
 
 
@@ -153,6 +187,75 @@ def app_token(workspace: WorkspaceClient, app: App) -> str:
     )
     response.raise_for_status()
     return response.json()["access_token"]
+
+
+@dataclass
+class Serving:
+    """Whether the App's process answered its health endpoint, and what was seen while waiting."""
+
+    healthy: bool
+    seconds: float
+    attempts: int
+    last_status: int | None = None  # the last HTTP status; None when no response arrived at all
+    last_error: str = ""  # the type of the last connection error, when there was one
+
+    def problem(self) -> str | None:
+        """Say what is wrong in the terms of the release report; None when the App serves."""
+        if self.healthy:
+            return None
+        waited = f"{self.seconds:.0f} s ({self.attempts} attempts)"
+        if self.last_status is not None and (self.last_status in (401, 403) or 300 <= self.last_status < 400):
+            return (
+                f"GET {HEALTH_PATH} was refused with HTTP {self.last_status} for {waited}: that is the caller's OAuth "
+                "token or its CAN USE on the App, not the App's process"
+            )
+        seen = f"HTTP {self.last_status}" if self.last_status is not None else (self.last_error or "no response")
+        return (
+            f"the App was reported as started, but GET {HEALTH_PATH} did not answer 200 within {waited}, last: "
+            f"{seen}. The agent's process is not listening on the App's port: it is still starting, or it ended "
+            "during start-up (dependencies, imports, the secret read, the experiment). The reason is in the App's "
+            "own log, which exists only while the App runs: `databricks apps logs <app>`, or Compute > Apps > Logs"
+        )
+
+
+def wait_until_serving(
+    app_url: str,
+    token: str,
+    timeout_s: float = 240.0,
+    poll_s: float = 5.0,
+    http_client: httpx.Client | None = None,
+) -> Serving:
+    """Poll the App's health endpoint until it answers 200; give up after `timeout_s`.
+
+    A finished deployment and the status RUNNING mean that the platform started the command. Until
+    uvicorn has bound the port, and for good when the process ended while importing the agent, the
+    Apps proxy answers 502 on every route. So the check first waits for the one route that needs
+    nothing but a live process, and only then asks questions that cost a model call. Any status
+    other than 200 and any connection error count as not serving yet; the last one seen is kept.
+    """
+    client = http_client or httpx.Client(timeout=15.0)
+    started = time.monotonic()
+    attempts = 0
+    try:
+        while True:
+            attempts += 1
+            status: int | None = None
+            error = ""
+            try:
+                status = client.get(
+                    f"{app_url.rstrip('/')}{HEALTH_PATH}", headers={"Authorization": f"Bearer {token}"}
+                ).status_code
+            except httpx.HTTPError as exc:
+                error = type(exc).__name__
+            elapsed = time.monotonic() - started
+            if status == 200:
+                return Serving(healthy=True, seconds=elapsed, attempts=attempts, last_status=status)
+            if elapsed + poll_s > timeout_s:
+                return Serving(False, seconds=elapsed, attempts=attempts, last_status=status, last_error=error)
+            time.sleep(poll_s)
+    finally:
+        if http_client is None:
+            client.close()
 
 
 @dataclass

@@ -22,7 +22,7 @@ from databricks.sdk.service.apps import ApplicationState, ComputeState
 from mlflow.entities import SpanType
 
 from evidence_curator import app_permissions, config, evaluation, release, serving, tracing
-from evidence_curator.release import AppReply
+from evidence_curator.release import AppReply, Serving
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE_NOTEBOOK = ROOT / "resources" / "deployment_notebooks" / "evaluate_deploy_app.py"
@@ -89,6 +89,8 @@ class Stage:
         patch(release, "deploy_source", self.deploy)
         patch(release, "start_app", self.start)
         patch(release, "app_token", lambda w, app: "token")
+        patch(release, "wait_until_serving", self.health)
+        patch(release, "app_state", lambda w, name: {"compute": "ACTIVE", "application": "RUNNING"})
         patch(release, "call_app", self.call)
         patch(release, "stop_app", self.record("stop", True))
 
@@ -131,6 +133,13 @@ class Stage:
         """Stand in for starting the compute."""
         self.events.append("start")
         return self.workspace.apps.get(app_name)
+
+    def health(self, url: str, token: str) -> Serving:
+        """Stand in for polling GET /health: the process answers, or never does."""
+        self.events.append("health")
+        if self.fail == "process":
+            return Serving(healthy=False, seconds=240.0, attempts=48, last_status=502)
+        return Serving(healthy=True, seconds=20.0, attempts=5, last_status=200)
 
     def call(self, url: str, app_name: str, token: str, question: str, **ids: str) -> AppReply:
         """Answer as the App would for the two release-check cases; anything else is the follow-up turn."""
@@ -194,6 +203,7 @@ RELEASE_PARAMETERS = {
     "source_code_path": "/Workspace/x/versions/abc1234/files",
     "git_sha": "abc1234",
 }
+DEV_SOURCE = "/Workspace/Users/someone@example.com/.bundle/dev/x/files"
 EVALUATED = ["runtime:ddl=True", "evaluate:10"]
 GRANTED = ["grant:secrets", "grant:traces", "grant:genie"]
 DEPLOYED = ["deploy:/Workspace/x/versions/abc1234/files:acc:abc1234"]
@@ -205,9 +215,11 @@ def test_a_release_evaluates_grants_deploys_checks_and_stops_in_that_order(
     """The whole job on a good day: ten cases, three grants, this commit's folder, both cases asked, the App stopped."""
     stage = Stage(monkeypatch, tmp_path, RELEASE_PARAMETERS)
     final = runpy.run_path(str(RELEASE_NOTEBOOK))
-    assert stage.events == [*EVALUATED, *GRANTED, *DEPLOYED, "call:D2", "call:D4", "stop"]
+    assert stage.events == [*EVALUATED, *GRANTED, *DEPLOYED, "health", "call:D2", "call:D4", "stop"]
     summary = final["summary"]
     assert summary["problems"] == [] and summary["stopped"] is True and summary["deployment"]["id"] == "dep-2"
+    assert summary["serving"] == {"healthy": True, "seconds": 20, "attempts": 5, "last_status": 200}
+    assert "app_state" not in summary  # read only when the App does not serve
     assert summary["evaluation"]["gate"] == ["completed", "citations_from_evidence"]
     assert summary["grants"]["app_service_principal"] == "aaaaaaaa…"  # shortened: the log of a public repository
     assert [call["http_status"] for call in summary["calls"]] == [200, 200]
@@ -221,9 +233,10 @@ def test_a_release_evaluates_grants_deploys_checks_and_stops_in_that_order(
         ("evaluation", EVALUATED, "evaluation failed"),
         ("gate", EVALUATED, "gating checks failed:\nD2 citations_from_evidence"),
         ("deployment", [*EVALUATED, *GRANTED, *DEPLOYED, "stop"], "deployment failed"),
-        ("service", [*EVALUATED, *GRANTED, *DEPLOYED, "call:D2", "call:D4", "stop"], "HTTP 502"),
-        ("answer", [*EVALUATED, *GRANTED, *DEPLOYED, "call:D2", "call:D4", "stop"], "D2: required_content"),
-        ("trace", [*EVALUATED, *GRANTED, *DEPLOYED, "call:D2", "call:D4", "stop"], "could not be read back"),
+        ("process", [*EVALUATED, *GRANTED, *DEPLOYED, "health", "stop"], "did not answer 200 within 240 s"),
+        ("service", [*EVALUATED, *GRANTED, *DEPLOYED, "health", "call:D2", "call:D4", "stop"], "HTTP 502"),
+        ("answer", [*EVALUATED, *GRANTED, *DEPLOYED, "health", "call:D2", "call:D4", "stop"], "D2: required_content"),
+        ("trace", [*EVALUATED, *GRANTED, *DEPLOYED, "health", "call:D2", "call:D4", "stop"], "could not be read back"),
     ],
 )
 def test_a_failed_step_fails_the_job_and_never_leaves_the_app_running(
@@ -235,6 +248,22 @@ def test_a_failed_step_fails_the_job_and_never_leaves_the_app_running(
     with pytest.raises(RuntimeError, match=message):
         runpy.run_path(str(RELEASE_NOTEBOOK))
     assert stage.events == events
+
+
+def test_an_app_that_is_running_but_not_serving_is_asked_nothing_and_its_state_is_kept(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The first release in dev: RUNNING, then 502. No model call is spent; the platform's view is read before the stop."""
+    stage = Stage(monkeypatch, tmp_path, {**RELEASE_PARAMETERS, "source_code_path": DEV_SOURCE})
+    stage.fail = "process"
+    with pytest.raises(RuntimeError, match="did not pass its check") as raised:
+        runpy.run_path(str(RELEASE_NOTEBOOK))
+    report = json.loads(str(raised.value).split("\n", 1)[1])
+    assert report["serving"] == {"healthy": False, "seconds": 240, "attempts": 48, "last_status": 502}
+    assert report["app_state"] == {"compute": "ACTIVE", "application": "RUNNING"}
+    assert report["calls"] == [] and report["stopped"] is True and len(report["problems"]) == 1
+    # In dev the files are uploaded to the deployer's user folder: the published summary must not name the user.
+    assert report["deployment"]["source_code_path"] == "/Workspace/Users/<user>/.bundle/dev/x/files"
 
 
 def test_the_release_job_refuses_to_run_without_the_bundle_parameters(
@@ -253,9 +282,10 @@ def test_the_invoke_notebook_resumes_calls_twice_reads_the_traces_stops_and_writ
     """By hand: start (no deploy), two turns in one session, both traces, stop; the log holds the evidence, masked."""
     stage = Stage(monkeypatch, tmp_path, {"env": "acc"})
     final = runpy.run_path(str(INVOKE_NOTEBOOK))
-    assert stage.events == ["start", "call:D2", "call:follow-up", "stop"]  # no grant, no deployment
+    assert stage.events == ["start", "health", "call:D2", "call:follow-up", "stop"]  # no grant, no deployment
     text = (tmp_path / "docs" / "agent_app_log.md").read_text()
     assert "## A. The App" in text and "`abc1234`" in text and "## E. Stop" in text
+    assert "`GET /health`: it answered 200 after 20 s (5 attempts)." in text
     assert "| 1 | What did SURMOUNT-J report" in text and "PMC12803658" in text and "| 2 | And how many" in text
     assert "└ search_papers | TOOL" in text and "`memory_load` returned" in text
     assert "Service, answer and trace: no problem found." in text and "## Observations" in text
@@ -272,6 +302,20 @@ def test_the_invoke_notebook_writes_the_log_then_fails_when_the_answer_does_not_
     stage.fail = "answer"
     with pytest.raises(RuntimeError, match="turn 1: required_content"):
         runpy.run_path(str(INVOKE_NOTEBOOK))
-    assert stage.events == [*GRANTED, "start", "call:D2", "call:follow-up", "stop"]
+    assert stage.events == [*GRANTED, "start", "health", "call:D2", "call:follow-up", "stop"]
     text = (tmp_path / "docs" / "agent_app_log.md").read_text()
     assert "- turn 1: required_content: missing citations" in text and "Grants applied by this run (3)" in text
+
+
+def test_the_invoke_notebook_records_an_app_that_does_not_serve_stops_it_and_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Nothing is asked of a process that is not there; the finding is in the log, and the App is not left running."""
+    stage = Stage(monkeypatch, tmp_path, {"env": "acc"})
+    stage.fail = "process"
+    with pytest.raises(RuntimeError, match="did not answer 200 within 240 s"):
+        runpy.run_path(str(INVOKE_NOTEBOOK))
+    assert stage.events == ["start", "health", "stop"]
+    text = (tmp_path / "docs" / "agent_app_log.md").read_text()
+    assert "**it did not answer 200** within 240 s (last: 502)" in text and '"application": "RUNNING"' in text
+    assert "## C. Two requests" not in text and "## E. Stop" in text and "- the App was reported as started" in text

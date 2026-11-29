@@ -121,6 +121,75 @@ def test_stop_waits_and_says_whether_there_was_anything_to_stop() -> None:
     stopped.apps.stop_and_wait.assert_not_called()
 
 
+def test_the_platform_view_of_the_app_is_reported_state_by_state_with_identities_masked() -> None:
+    """Read before the stop: "RUNNING" beside a 502 and "CRASHED: <why>" are different findings."""
+    workspace = MagicMock()
+    workspace.apps.get.return_value = SimpleNamespace(
+        compute_status=SimpleNamespace(state=ComputeState.ACTIVE, message="App compute is running."),
+        app_status=SimpleNamespace(
+            state=ApplicationState.CRASHED,
+            message="app crashed unexpectedly.\n  See https://dbc-1234.cloud.databricks.com/apps/x (someone@example.com)",
+        ),
+        active_deployment=SimpleNamespace(status=SimpleNamespace(state=SimpleNamespace(value="SUCCEEDED"), message="")),
+        pending_deployment=None,
+    )
+    states = release.app_state(workspace, "curator-acc")
+    assert states == {
+        "compute": "ACTIVE: App compute is running.",
+        "application": "CRASHED: app crashed unexpectedly. See https://<workspace>/apps/x (<user>)",
+        "active_deployment": "SUCCEEDED",
+    }
+
+
+# ----------------------------------------------------------------------------- is the process there?
+
+
+def _health(statuses: list[int | Exception]) -> tuple[httpx.Client, list[httpx.Request]]:
+    """Build a client whose App answers GET /health with each status in turn, then keeps repeating the last one."""
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        outcome = statuses[min(len(seen), len(statuses)) - 1]
+        if isinstance(outcome, Exception):
+            raise outcome
+        return httpx.Response(outcome, json={"status": "healthy"} if outcome == 200 else None)
+
+    return httpx.Client(transport=httpx.MockTransport(handler)), seen
+
+
+def test_the_check_waits_through_502_until_the_process_answers_health() -> None:
+    """RUNNING came first, the port later: what the first release in dev ran into, now waited out."""
+    client, seen = _health([502, 502, 200])
+    serving = release.wait_until_serving("https://app.example/", "app-token", poll_s=0, http_client=client)
+    assert (serving.healthy, serving.attempts, serving.last_status) == (True, 3, 200)
+    assert serving.problem() is None
+    assert {str(request.url) for request in seen} == {"https://app.example/health"}
+    assert seen[0].headers["authorization"] == "Bearer app-token"
+
+
+def test_a_process_that_never_listens_is_reported_with_where_its_reason_is() -> None:
+    """Waiting ends: the finding names the last status and the only place the cause can be read."""
+    client, seen = _health([502])
+    serving = release.wait_until_serving("https://app.example", "t", timeout_s=0.05, poll_s=0.01, http_client=client)
+    assert serving.healthy is False and serving.last_status == 502 and serving.attempts == len(seen) > 1
+    problem = serving.problem() or ""
+    assert "last: HTTP 502" in problem and "not listening" in problem and "databricks apps logs" in problem
+    assert "app-token" not in problem and "https://" not in problem
+
+
+def test_a_connection_error_counts_as_not_serving_and_a_refusal_is_not_blamed_on_the_process() -> None:
+    """No response at all is kept as the error's type; 401, 403 and a redirect to the login page are the caller's."""
+    client, _ = _health([httpx.ConnectError("refused")])
+    unreachable = release.wait_until_serving("https://app.example", "t", timeout_s=0, poll_s=0, http_client=client)
+    assert (unreachable.healthy, unreachable.last_status, unreachable.last_error) == (False, None, "ConnectError")
+    assert "last: ConnectError" in (unreachable.problem() or "")
+    for status in (401, 403, 302):
+        client, _ = _health([status])
+        refused = release.wait_until_serving("https://app.example", "t", timeout_s=0, poll_s=0, http_client=client)
+        assert f"refused with HTTP {status}" in (refused.problem() or "") and "CAN USE" in (refused.problem() or "")
+
+
 # ----------------------------------------------------------------------------- the caller's token
 
 
