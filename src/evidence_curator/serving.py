@@ -23,10 +23,16 @@ agent's own interface is `chat(question, session_id, turn_id)`. The adapter is d
 The agent is not wrapped in an `mlflow.pyfunc.ResponsesAgent` subclass: nothing here is logged or
 registered as a model, which is the Model Serving route the lecture keeps optional. An App deploys
 source; the adapter is two functions.
+
+Inside the server a turn runs in a worker thread (`respond_off_loop`), not on the event loop that
+MLflow's AgentServer awaits its handlers on. The turn is synchronous code, and some of what it calls
+starts an event loop of its own: the Genie client wraps every call in `asyncio.run()`, which Python
+refuses in a thread whose loop is already running.
 """
 
-from collections.abc import Iterator
-from dataclasses import dataclass
+import asyncio
+from collections.abc import AsyncIterator, Callable, Iterator
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
 
@@ -55,6 +61,7 @@ class AgentRuntime:
     client: OpenAI
     registry: ToolRegistry
     memory: LakebaseMemory | None
+    one_turn: asyncio.Lock = field(default_factory=asyncio.Lock)  # the server runs one turn at a time (`_off_loop`)
 
     def new_agent(self) -> EvidenceCuratorAgent:
         """Build an agent with the configured budgets; it keeps nothing between turns, so one per request is cheap."""
@@ -186,3 +193,37 @@ def respond_stream(agent: EvidenceCuratorAgent, request: ResponsesAgentRequest) 
     yield ResponsesAgentStreamEvent(
         type="response.output_item.done", item=_answer_item(response), custom_outputs=custom_outputs_of(response)
     )
+
+
+# ---------------------------------------------------------------------- inside the server
+
+
+async def _off_loop[T](runtime: AgentRuntime, turn: Callable[..., T], request: ResponsesAgentRequest) -> T:
+    """Run `turn(agent, request)` in a worker thread, one at a time, while the event loop stays free."""
+    async with runtime.one_turn:
+        return await asyncio.to_thread(turn, runtime.new_agent(), request)
+
+
+async def respond_off_loop(runtime: AgentRuntime, request: ResponsesAgentRequest) -> ResponsesAgentResponse:
+    """Answer one Responses request from inside an asynchronous server.
+
+    MLflow's AgentServer awaits its handler on the event loop. Running the turn there, as the first
+    releases did, costs twice. Nothing else is served while a turn runs, not even `/health`. And any
+    call that starts its own loop fails: `databricks_mcp` wraps each Genie call in `asyncio.run()`,
+    so in the deployed App every `query_trials` call returned "asyncio.run() cannot be called from a
+    running event loop", while the same agent worked in the release job, whose notebook patches the
+    loop with `nest_asyncio`. A worker thread has no running loop, so nothing has to be patched.
+
+    `asyncio.to_thread` copies the context variables into the thread, so the turn's spans remain
+    children of the server's span and the reply still names the request's trace. Turns are taken
+    one at a time, as before: the agent's clients are shared and were never used concurrently.
+    """
+    return await _off_loop(runtime, respond, request)
+
+
+async def respond_stream_off_loop(
+    runtime: AgentRuntime, request: ResponsesAgentRequest
+) -> AsyncIterator[ResponsesAgentStreamEvent]:
+    """Answer a streaming request from inside an asynchronous server: the turn in a worker thread, then its events."""
+    for event in await _off_loop(runtime, lambda agent, req: list(respond_stream(agent, req)), request):
+        yield event

@@ -108,12 +108,13 @@ GENIE_TABLES = ("drug_aliases", "trial_references", "trials")
 def grant_genie_table_access(workspace: WorkspaceClient, cfg: ProjectConfig, principal: str) -> list[str]:
     """Let the acting service principal read the tables the Genie space queries; empty when nothing had to be granted.
 
-    `CAN RUN` on a space lets an identity ask; it does not let it see. Genie evaluates every query
-    with the asker's own Unity Catalog privileges, so without `SELECT` on the space's tables each
-    `query_trials` call comes back as an error, which is what the second release in dev showed. In
-    acc and prd the acting principal ran the job that created the tables and owns them; in dev the
-    tables are mine, so the grant is made here. Only the three tables of the space are granted,
-    not the schema.
+    `CAN RUN` on a space lets an identity ask; it does not let it see. Per Genie's documentation
+    every query is evaluated with the asker's own Unity Catalog privileges, and an App's service
+    principal needs `SELECT` on the tables behind the space. In acc and prd the acting principal ran
+    the job that created the tables and owns them; in dev the tables are mine, so the grant is made
+    here. Only the three tables of the space are granted, not the schema. The grant was added when
+    `query_trials` failed inside the App; that failure turned out to be an event-loop error
+    (`serving.respond_off_loop`), so no run has yet shown what Genie does without this grant.
     """
     if workspace.current_user.me().user_name == principal:
         return []

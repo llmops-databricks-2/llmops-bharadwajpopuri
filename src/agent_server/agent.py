@@ -19,7 +19,7 @@ a tool error in the reply and in the trace, where the release check looks for it
 """
 
 import os
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
 
 from loguru import logger
 
@@ -41,7 +41,11 @@ from mlflow.types.responses import (  # noqa: E402 - after the credential hand-o
     ResponsesAgentStreamEvent,
 )
 
-from evidence_curator.serving import build_runtime, respond, respond_stream  # noqa: E402 - after the hand-over
+from evidence_curator.serving import (  # noqa: E402 - after the credential hand-over
+    build_runtime,
+    respond_off_loop,
+    respond_stream_off_loop,
+)
 from evidence_curator.tracing import configure_tracing  # noqa: E402 - after the credential hand-over
 
 mlflow.set_tracking_uri("databricks")
@@ -52,12 +56,17 @@ logger.info("start-up 4/4: agent assembled; the server binds its port next")
 
 
 @invoke()
-def invoke_handler(request: ResponsesAgentRequest) -> ResponsesAgentResponse:
-    """Answer a Responses API request with one agent turn (POST /responses, POST /invocations)."""
-    return respond(runtime.new_agent(), request)
+async def invoke_handler(request: ResponsesAgentRequest) -> ResponsesAgentResponse:
+    """Answer a Responses API request with one agent turn (POST /responses, POST /invocations).
+
+    Asynchronous on purpose: the turn runs in a worker thread and this coroutine waits for it, so
+    the server's event loop is neither blocked by a turn nor in the way of code that starts a loop.
+    """
+    return await respond_off_loop(runtime, request)
 
 
 @stream()
-def stream_handler(request: ResponsesAgentRequest) -> Iterator[ResponsesAgentStreamEvent]:
+async def stream_handler(request: ResponsesAgentRequest) -> AsyncIterator[ResponsesAgentStreamEvent]:
     """Answer a request sent with `stream: true`: the finished answer as one event."""
-    yield from respond_stream(runtime.new_agent(), request)
+    async for event in respond_stream_off_loop(runtime, request):
+        yield event

@@ -7,10 +7,14 @@ of test_agent.py behind it. No workspace, no gateway, no Lakebase: what is prove
 between the caller and the App, which is the part a deployment cannot change without a client noticing.
 """
 
-from collections.abc import Iterator
+import asyncio
+import json
+import time
+from collections.abc import AsyncIterator, Iterator
 from types import SimpleNamespace
 from typing import Any
 
+import mlflow
 import pytest
 from fastapi.testclient import TestClient
 from mlflow.genai.agent_server import AgentServer, invoke, server, stream
@@ -21,8 +25,8 @@ from test_agent import PASSAGE, StubClient, StubMemory, _answer, _calls, _search
 from evidence_curator import serving
 from evidence_curator.agent import EvidenceCuratorAgent
 from evidence_curator.config import ProjectConfig
-from evidence_curator.release import call_app, reply_problems
-from evidence_curator.tools import ToolRegistry, resolve_therapy_tool
+from evidence_curator.release import call_app, reply_problems, tool_error_messages
+from evidence_curator.tools import ToolInfo, ToolRegistry, error_result, function_spec, resolve_therapy_tool
 
 CFG = ProjectConfig(
     catalog="llmops_dev",
@@ -44,6 +48,38 @@ def _scripted_agent(memory: StubMemory | None = None) -> EvidenceCuratorAgent:
     responses = [_calls(_tool_call("search_papers", {"query": "SURMOUNT-OSA AHI"}, "c1")), _answer(ANSWER)]
     registry = ToolRegistry().add(_search_tool([PASSAGE]), resolve_therapy_tool())
     return EvidenceCuratorAgent(StubClient(responses), "course_ops.gateway.chat", registry, memory=memory)  # type: ignore[arg-type]
+
+
+REGISTRY_QUESTION = "Which publications are linked to NCT03548935?"
+REGISTRY_ANSWER = "The registry links 12 PMIDs to NCT03548935."
+
+
+def _loop_starting_tool() -> ToolInfo:
+    """Build a query_trials stand-in that starts its own event loop per call, as the Genie client does.
+
+    `databricks_mcp` wraps each MCP call in `asyncio.run()`. That is refused in a thread whose event
+    loop is already running, which is where MLflow's AgentServer calls a synchronous handler.
+    """
+
+    async def ask() -> str:
+        await asyncio.sleep(0)
+        return json.dumps({"columns": ["nct_id", "pmids"], "rows": [["NCT03548935", 12]]})
+
+    def query_trials(question: str) -> str:
+        try:
+            return asyncio.run(ask())
+        except Exception as exc:  # noqa: BLE001 - the real tool reports every failure to the model the same way
+            return error_result(f"query_trials failed: {type(exc).__name__}: {exc}", tool="query_trials")
+
+    spec = function_spec("query_trials", "Ask the registry.", {"question": {"type": "string"}}, ["question"])
+    return ToolInfo(name="query_trials", spec=spec, exec_fn=query_trials)
+
+
+def _registry_agent() -> EvidenceCuratorAgent:
+    """Build an agent whose model asks the registry once and then answers."""
+    responses = [_calls(_tool_call("query_trials", {"question": REGISTRY_QUESTION}, "c1")), _answer(REGISTRY_ANSWER)]
+    registry = ToolRegistry().add(_loop_starting_tool())
+    return EvidenceCuratorAgent(StubClient(responses), "course_ops.gateway.chat", registry)  # type: ignore[arg-type]
 
 
 def _request(**fields: Any) -> ResponsesAgentRequest:  # noqa: ANN401 - request fields
@@ -174,16 +210,27 @@ def app_client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     monkeypatch.setattr(server, "_stream_function", None)
     agents: list[EvidenceCuratorAgent] = []
 
-    @invoke()
-    def invoke_handler(request: ResponsesAgentRequest) -> ResponsesAgentResponse:
-        if "fail" in serving.request_parts(request)[0]:
+    def new_agent() -> EvidenceCuratorAgent:
+        return agents[-1]  # the handler below chooses the script by the question, then the adapter asks for the agent
+
+    runtime = SimpleNamespace(new_agent=new_agent, one_turn=asyncio.Lock())
+
+    def scripted(request: ResponsesAgentRequest) -> None:
+        question = serving.request_parts(request)[0]
+        if "fail" in question:
             raise PermissionError("READ SECRET denied")
-        agents.append(_scripted_agent(StubMemory()))
-        return serving.respond(agents[-1], request)
+        agents.append(_registry_agent() if question == REGISTRY_QUESTION else _scripted_agent(StubMemory()))
+
+    @invoke()
+    async def invoke_handler(request: ResponsesAgentRequest) -> ResponsesAgentResponse:
+        scripted(request)
+        return await serving.respond_off_loop(runtime, request)  # type: ignore[arg-type]
 
     @stream()
-    def stream_handler(request: ResponsesAgentRequest) -> Iterator[ResponsesAgentStreamEvent]:
-        yield from serving.respond_stream(_scripted_agent(), request)
+    async def stream_handler(request: ResponsesAgentRequest) -> AsyncIterator[ResponsesAgentStreamEvent]:
+        scripted(request)
+        async for event in serving.respond_stream_off_loop(runtime, request):  # type: ignore[arg-type]
+            yield event
 
     with TestClient(AgentServer("ResponsesAgent").app, base_url="http://app.test") as client:
         client.agents = agents  # type: ignore[attr-defined]
@@ -209,6 +256,58 @@ def test_the_openai_client_gets_an_answer_its_trace_and_the_custom_outputs(
         "routed_as_expected: used ['search_papers']; missing ['query_trials']; outside the allowed set none",
         "required_content: missing citations ['PMC2']",
     ]
+
+
+def test_a_tool_that_starts_its_own_event_loop_works_inside_the_server_and_stays_in_the_trace(
+    app_client: TestClient, trace_store: str
+) -> None:
+    """The third release in dev: every query_trials call died of "asyncio.run() cannot be called from a running event loop"."""
+    reply = call_app(
+        "http://app.test", "curator-test", "token", REGISTRY_QUESTION, request_id="r-genie", http_client=app_client
+    )
+    assert reply.status == 200 and reply.text == REGISTRY_ANSWER
+    assert reply.custom_outputs["tools"] == ["query_trials"] and reply.custom_outputs["tool_errors"] == []
+    # The turn ran in a worker thread: its spans must still belong to the request's trace, under the server's span.
+    assert reply.server_trace_id == reply.custom_outputs["trace_id"]
+    mlflow.flush_trace_async_logging()
+    trace = mlflow.get_trace(reply.trace_id)
+    spans = {span.name: span for span in trace.data.spans}
+    assert {"invoke_handler", "query_trials"} <= set(spans)
+    root = spans["invoke_handler"]
+    assert root.parent_id is None and all(span.trace_id == root.trace_id for span in trace.data.spans)
+    assert spans["query_trials"].span_type == "TOOL" and tool_error_messages(trace) == []
+    streamed = app_client.post(
+        "/responses", json={"input": [{"role": "user", "content": REGISTRY_QUESTION}], "stream": True}
+    )
+    assert streamed.status_code == 200 and REGISTRY_ANSWER in streamed.text
+
+
+def test_the_server_answers_health_while_a_turn_is_running(app_client: TestClient) -> None:
+    """A turn no longer occupies the event loop: the adapter awaits a worker thread, one turn at a time."""
+    runtime = SimpleNamespace(new_agent=lambda: None, one_turn=asyncio.Lock())
+    order: list[str] = []
+
+    async def scenario() -> None:
+        def slow_turn(agent: object, request: object) -> str:
+            assert_no_running_loop()
+            order.append("turn started")
+            time.sleep(0.2)
+            order.append("turn finished")
+            return "answer"
+
+        async def other_work() -> None:
+            await asyncio.sleep(0.05)
+            order.append("loop served something else")
+
+        results = await asyncio.gather(serving._off_loop(runtime, slow_turn, None), other_work())  # type: ignore[arg-type]
+        assert results[0] == "answer"
+
+    def assert_no_running_loop() -> None:
+        with pytest.raises(RuntimeError):
+            asyncio.get_running_loop()
+
+    asyncio.run(scenario())
+    assert order == ["turn started", "loop served something else", "turn finished"]
 
 
 def test_a_handler_error_reaches_the_caller_as_a_status_and_a_message(app_client: TestClient) -> None:
