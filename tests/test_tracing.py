@@ -293,3 +293,15 @@ def test_sanitize_reads_json_text_as_structure_and_collapses_vectors() -> None:
     assert shared["results"][0]["pmcid"] == "PMC1" and len(shared["results"][0]["text"]) == 100
     assert tracing._sanitized("{not json", 100) == "{not json"
     assert tracing._sanitized([1, 2, 3], 100) == [1, 2, 3]  # a short list of numbers is kept
+
+
+# ----------------------------------------------------------------------------- reading a trace back
+
+
+def test_wait_for_trace_returns_the_trace_or_none_when_it_never_arrives(trace_store: str) -> None:
+    """A stored trace is returned with its spans; no ID, or an ID nothing was written under, is None after the wait."""
+    out, _ = _traced_turn([_answer("I search 24 papers and 30 trial records.")], question="What can you do?")
+    found = tracing.wait_for_trace(out.trace_id, wait_s=10, poll_s=0.1)
+    assert found is not None and [s.name for s in found.data.spans][0] == "evidence_curator.chat"
+    assert tracing.wait_for_trace(None) is None
+    assert tracing.wait_for_trace("tr-0000000000000000000000000000dead", wait_s=0.2, poll_s=0.1) is None

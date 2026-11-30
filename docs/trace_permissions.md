@@ -30,6 +30,12 @@ Two things the table does not decide. Workspace administrators: with Unity Catal
 
 Recorded by `notebooks/tracing_evaluation.py` in part A of [tracing_evaluation_log.md](tracing_evaluation_log.md). On each of the four tables: I hold `SELECT` and `MODIFY`; the deployment service principal holds `SELECT` only. On the two views: no direct grant to anyone. So the intended state above is not yet the actual one: the service principal can read spans but cannot write them, and a deployed agent would lose its traces. Nothing was granted in this homework; the statements below are the change to make before the agent first runs as that identity.
 
+## Since lecture 5
+
+The grant is no longer a manual step: the release job applies it before it deploys the App (`evidence_curator.app_permissions.grant_runtime_trace_access`, the same privileges on the same objects as the statements below), and then proves it the only way that counts, by reading back the trace of a request the App answered as the service principal ([agent_deployment.md](agent_deployment.md)). The App's own service principal gets no access to the trace store: it never writes a trace.
+
+A trace of a deployed request has one more span than the table below lists. MLflow's `AgentServer` opens the root span, named after the handler (`invoke_handler`), and records the whole request and response on it, including `custom_inputs` and `custom_outputs`; `evidence_curator.chat` is its child.
+
 ## Granting the trace writer its access
 
 Not applied by default: a grant changes who can read conversation content, so it is a deliberate step. The statements are produced by `evidence_curator.tracing.grant_statements` (tested in `tests/test_tracing.py`); for dev, with `<application-id>` the deployment service principal's application ID (the `databricks_client_id` secret in the schema):

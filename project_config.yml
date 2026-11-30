@@ -39,6 +39,9 @@ dev:
   embedding_service: "course_ops.gateway.embed"
   warehouse_id: "65d92a5dcf046c9d"
   experiment_path: "/llmops/bharadwajpopuri-dev"
+  # The Databricks App that serves the agent (resources/agent_app.yml gives it the same name). App names are
+  # unique in the workspace and at most 30 characters, hence the student name and the short prefix.
+  agent_app_name: "curator-bharadwajpopuri-dev"
   # Your provisioned Lakebase project.
   lakebase_instance: "lb-llmops-bharadwajpopuri"
   # The Genie space deployed by resources/genie_space.yml (dev); jobs pass it as a parameter instead.
@@ -54,6 +57,7 @@ acc:
   embedding_service: "course_ops.gateway.embed"
   warehouse_id: "65d92a5dcf046c9d"
   experiment_path: "/llmops/bharadwajpopuri-acc"
+  agent_app_name: "curator-bharadwajpopuri-acc"
   # Your provisioned Lakebase project for this environment.
   lakebase_instance: "lb-llmops-bharadwajpopuri"
 
@@ -67,5 +71,6 @@ prd:
   embedding_service: "course_ops.gateway.embed"
   warehouse_id: "65d92a5dcf046c9d"
   experiment_path: "/llmops/bharadwajpopuri-prd"
+  agent_app_name: "curator-bharadwajpopuri-prd"
   # Your provisioned Lakebase project for this environment.
   lakebase_instance: "lb-llmops-bharadwajpopuri"

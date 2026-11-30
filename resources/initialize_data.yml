@@ -1,0 +1,52 @@
+# Lecture 5: what must exist before the rest of the bundle can be deployed to an environment.
+#
+# The Genie space refers to the registry tables (trials, trial_references, drug_aliases), and Genie
+# refuses a space whose tables do not exist. In dev they were written weeks ago by the prepare_trials
+# job; in a fresh acc or prd schema there is nothing. Defining a job does not run it, so two
+# resources work together:
+#
+#   jobs.initialize_data        the prepare_trials notebook with only_if_missing=true: it loads the
+#                               pinned ClinicalTrials.gov snapshot when the tables are missing or
+#                               incomplete, and otherwise leaves them exactly as they are
+#   job_runs.initialize-tables  one run of that job, triggered by every `bundle deploy`; the deploy
+#                               waits for it and continues only if it succeeded
+#
+# resources/genie_space.yml depends on the job run, so the order within one deploy is: job, run,
+# space, and then the App and the jobs that take the space's ID.
+#
+# Why not simply rerun prepare_trials on every deploy: it overwrites the tables with the registry's
+# current state, and the reviewed evaluation cases (eval/cases.yml) state registry facts as they were
+# when the cases were reviewed. A refresh is a data change with its own review, run by hand
+# (`databricks bundle run prepare_trials`), not a side effect of deploying code.
+#
+# This job creates what Genie needs, not what the agent needs to be useful: the paper chunks come
+# from prepare_papers (resources/papers.job.yml) and reach the agent through the Lakebase project,
+# which dev, acc and prd share (docs/agent_deployment.md).
+resources:
+  jobs:
+    initialize_data:
+      name: job-initialize-data-${bundle.target}
+      budget_policy_id: "${var.usage_policy_id}"
+      max_concurrent_runs: 1
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "5"
+            dependencies:
+              - ../dist/*.whl
+      tasks:
+        - task_key: initialize_data
+          environment_key: default
+          timeout_seconds: 1800
+          notebook_task:
+            notebook_path: deployment_notebooks/prepare_trials.py
+            base_parameters:
+              env: ${bundle.target}
+              only_if_missing: "true"
+
+  job_runs:
+    initialize-tables:
+      job_id: ${resources.jobs.initialize_data.id}
+      lifecycle:
+        triggers:
+          - on_bundle_deploy: true

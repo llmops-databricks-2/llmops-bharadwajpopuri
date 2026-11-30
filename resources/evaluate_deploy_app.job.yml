@@ -1,0 +1,48 @@
+# Lecture 5: the release job. One serverless notebook task that takes a deployed bundle to a
+# verified, running App, and is the same in every environment:
+#
+#   evaluate   the dev and regression cases of eval/cases.yml through the agent, as lecture 4 does;
+#              the release stops here if a gating check fails (evidence_curator.evaluation.GATE_CHECKS)
+#   grant      the App's service principal may read the two credential secrets; the acting service
+#              principal may write the trace tables and ask the Genie space
+#   deploy     start the App's compute, activate this release's source
+#   check      call the App with reviewed questions; hold the replies and their traces to the cases
+#   stop       always, also after a failure: a course App that keeps running keeps costing
+#
+# `databricks bundle run evaluate_deploy_app -t <target>` starts it and waits: from a terminal in
+# dev, from the release workflow in acc and prd (.github/workflows/deploy-environment.yml), where a
+# failed run fails the workflow and production is never reached.
+#
+# The job runs as whoever deployed the bundle: me in dev, the environment's service principal in acc
+# and prd. That identity evaluates, grants (it needs MANAGE on the schema), manages the App it
+# deployed, and calls it. The parameters come from the bundle, so the notebook holds no ID:
+# source_code_path is where this deploy uploaded the files, which is what the App is pointed at.
+resources:
+  jobs:
+    evaluate_deploy_app:
+      name: job-evaluate-deploy-app-${bundle.target}
+      budget_policy_id: "${var.usage_policy_id}"
+      max_concurrent_runs: 1
+      parameters:
+        - name: env
+          default: ${bundle.target}
+        - name: genie_space_id
+          default: ${resources.genie_spaces.evidence-curator-space.id}
+        - name: source_code_path
+          default: ${workspace.file_path}
+        - name: git_sha
+          default: ${var.git_sha}
+        - name: stop_after
+          default: "true"
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "5"
+            dependencies:
+              - ../dist/*.whl
+      tasks:
+        - task_key: evaluate_deploy_app
+          environment_key: default
+          timeout_seconds: 3600
+          notebook_task:
+            notebook_path: deployment_notebooks/evaluate_deploy_app.py

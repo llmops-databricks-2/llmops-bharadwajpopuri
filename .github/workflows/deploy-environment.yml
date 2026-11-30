@@ -1,0 +1,69 @@
+# One environment's release, called by cd.yml with target acc or prd. The target name selects three
+# things at once: the bundle target, the GitHub environment (whose protection rules gate the job and
+# whose variables it reads), and the subject of the identity token Databricks checks.
+#
+# Authentication is OIDC, with no stored secret. The environment's variables say where and as whom:
+#   DATABRICKS_HOST       the workspace URL
+#   DATABRICKS_CLIENT_ID  the application ID of that environment's deployment service principal
+# With DATABRICKS_AUTH_TYPE=github-oidc the CLI requests a GitHub identity token for this job and
+# exchanges it at Databricks. The exchange succeeds only if that service principal has a federation
+# policy naming this repository and this environment (the course platform manages those policies).
+# Being authenticated grants nothing by itself: what the release can do is what the service
+# principal is permitted to do.
+#
+# The two commands:
+#   bundle deploy                    create or update the resources and upload this commit's files;
+#                                    the initialization job run and the Genie space happen here
+#   bundle run evaluate_deploy_app   run the release job and wait: evaluate, grant, deploy the App,
+#                                    check it, stop it. Its JSON summary is printed in this log, and
+#                                    a failed run fails this job, so prd is not reached.
+# Actions are pinned by commit SHA; the tag is kept in the comment for the next bump.
+name: deploy environment
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        description: bundle target and GitHub environment (acc or prd)
+        required: true
+        type: string
+
+jobs:
+  deploy:
+    if: ${{ inputs.target == 'acc' || inputs.target == 'prd' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90 # the release job evaluates ten cases and waits for the App to start
+    # Required reviewers configured on the prd environment make this job wait for approval.
+    environment: ${{ inputs.target }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      DATABRICKS_AUTH_TYPE: github-oidc
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID }}
+      # Names the folder this release's files are uploaded to, and tags the App's traces.
+      BUNDLE_VAR_git_sha: ${{ github.sha }}
+    steps:
+      - name: Check the environment's variables
+        run: |
+          if [ -z "$DATABRICKS_HOST" ] || [ -z "$DATABRICKS_CLIENT_ID" ]; then
+            echo "::error::Set the variables DATABRICKS_HOST and DATABRICKS_CLIENT_ID on the '${{ inputs.target }}' environment (Settings > Environments)."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the Databricks CLI
+        uses: databricks/setup-cli@9230f12203ef173d0b901846f62a55ce997efef7 # v1.20.0
+        with:
+          version: 1.24.0
+
+      # The bundle builds the wheel with `uv build` before it uploads.
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+
+      - name: Deploy the bundle
+        run: databricks bundle deploy --target "${{ inputs.target }}"
+
+      - name: Evaluate, deploy and check the App
+        run: databricks bundle run evaluate_deploy_app --target "${{ inputs.target }}"

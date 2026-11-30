@@ -22,6 +22,11 @@
 # MAGIC Every row carries `retrieved_at` and the source, so a brief can say how current its registry
 # MAGIC facts are. The tables are overwritten on each run: the snapshot is defined by the seed list,
 # MAGIC and Delta's history keeps earlier versions.
+# MAGIC
+# MAGIC With `only_if_missing=true` (the `initialize_data` job, run by every `bundle deploy`) the notebook
+# MAGIC first looks at what is there and stops without writing when the snapshot is already complete.
+# MAGIC A deploy then creates the tables a fresh environment lacks, and never refreshes registry facts
+# MAGIC that the reviewed evaluation cases were checked against.
 
 # COMMAND ----------
 
@@ -41,6 +46,7 @@ from evidence_curator.trials import (
     build_snapshot,
     fetch_studies,
     rows_in_schema_order,
+    snapshot_complete,
 )
 
 # The environment comes from the job's base parameters; "dev" when run by hand.
@@ -50,6 +56,32 @@ env = dbutils.widgets.get("env")
 cfg = load_config("../../project_config.yml", env=env)
 schema_name = cfg.full_schema_name
 logger.info(f"Configuration loaded for {schema_name}")
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## Is there anything to do?
+# MAGIC
+# MAGIC Only asked in initialization mode. Complete means the three tables exist, `trials` holds
+# MAGIC exactly the pinned trials, and the other two are not empty (`trials.snapshot_complete`).
+
+# COMMAND ----------
+
+spark = SparkSession.builder.getOrCreate()
+
+dbutils.widgets.text("only_if_missing", "false")
+only_if_missing = dbutils.widgets.get("only_if_missing").lower() == "true"
+if only_if_missing:
+    row_counts = {
+        name: spark.table(f"{schema_name}.{name}").count()
+        if spark.catalog.tableExists(f"{schema_name}.{name}")
+        else None
+        for name in ("trials", "trial_references", "drug_aliases")
+    }
+    logger.info(f"Initialization mode: row counts in {schema_name}: {row_counts}")
+    if snapshot_complete(row_counts, expected_trials=len(SEED_TRIALS)):
+        dbutils.notebook.exit(f"registry tables present in {schema_name}, left as they are: {row_counts}")
+    logger.info("The snapshot is missing or incomplete: loading it")
 
 # COMMAND ----------
 
@@ -81,8 +113,6 @@ if missing:
 # MAGIC schema says (no inference from a sample of rows that might all be null in a column).
 
 # COMMAND ----------
-
-spark = SparkSession.builder.getOrCreate()
 
 tables = {
     "trials": (TRIALS_SCHEMA, trial_rows),

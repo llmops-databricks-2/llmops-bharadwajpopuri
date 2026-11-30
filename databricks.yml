@@ -3,8 +3,12 @@
 
 bundle:
   name: llmops-bharadwajpopuri
-  # 1.20.0 is the first CLI that knows the genie_spaces resource (resources/genie_space.yml).
-  databricks_cli_version: ">= 1.20.0"
+  # The direct engine deploys through the workspace APIs and keeps its own state; it has been the only
+  # engine since CLI 1.20.0, stated here as the course does.
+  engine: direct
+  # 1.23.0 adds the job_runs resource and lifecycle.depends_on (resources/initialize_data.yml,
+  # resources/genie_space.yml). The release workflow pins 1.24.0.
+  databricks_cli_version: ">= 1.23.0"
 
 # The course package is built as a wheel and installed in every job environment.
 artifacts:
@@ -32,13 +36,17 @@ variables:
   schema:
     description: schema holding trials, trial_references and drug_aliases (schema in project_config.yml)
     default: bharadwajpopuri
+  git_sha:
+    description: the commit being deployed; the release workflow sets it, a deploy from a laptop may leave it
+    default: local
 
 # Three targets in the one course workspace, each writing your schema in its own catalog
-# (project_config.yml). Each is deployed under the home folder of whoever deploys it: you from your
-# laptop. A deployment workflow is introduced in a later lecture. The workspace host is
-# set, so `databricks bundle validate -t dev` needs no profile to find it.
+# (project_config.yml). dev is deployed from a laptop by you; acc and prd are deployed only by the
+# release workflow (.github/workflows/cd.yml), each as its environment's service principal, under
+# that principal's home folder. The workspace host is set, so `databricks bundle validate -t dev`
+# needs no profile to find it.
 targets:
-  # Your sandbox. Development mode prefixes every resource with "[dev" and the deployer's name,
+  # Your sandbox. Development mode prefixes every job with "[dev" and the deployer's name,
   # so your own deploy and the pipeline's never collide.
   dev:
     default: true
@@ -47,18 +55,23 @@ targets:
       host: https://dbc-e81ca4d2-f6bd.cloud.databricks.com
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.target}/${bundle.name}
 
-  # Acceptance: deployed on every merge to main.
+  # Acceptance: the first stop of a release. Each release uploads its files to a folder named after
+  # the commit, so the App can be pointed back at an earlier revision without redeploying the bundle.
   acc:
+    mode: production
     variables:
       catalog: llmops_acc
     workspace:
       host: https://dbc-e81ca4d2-f6bd.cloud.databricks.com
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.target}/${bundle.name}
+      file_path: ${workspace.root_path}/versions/${var.git_sha}/files
 
-  # Production: deployed after acceptance, once you approve it.
+  # Production: deployed after acceptance has passed, once a reviewer approves the GitHub environment.
   prd:
+    mode: production
     variables:
       catalog: llmops_prd
     workspace:
       host: https://dbc-e81ca4d2-f6bd.cloud.databricks.com
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.target}/${bundle.name}
+      file_path: ${workspace.root_path}/versions/${var.git_sha}/files

@@ -1,0 +1,40 @@
+# Lecture 5: the Evidence Curator as a Databricks App. An API, not a user interface: MLflow's
+# AgentServer in front of the agent (src/agent_server/), answering POST /responses.
+#
+# What `databricks bundle deploy` does with this file: it creates the App and, with it, the App's own
+# service principal, and uploads the repository (source_code_path) to the bundle's files folder. It
+# starts no compute and activates no code, so a deployed bundle costs nothing. Activating the source
+# is a separate step: `databricks bundle run evidence_curator_app` from a terminal, or the Apps SDK
+# from a notebook and from the release job (evidence_curator.release.deploy_source), which is also
+# what stops the App again.
+#
+# source_code_path is the repository root because the App needs all of it at run time: both
+# packages under src/, project_config.yml, and pyproject.toml with uv.lock. With those two files and
+# no requirements.txt the App installs with uv, the locked versions, on the Python that
+# requires-python selects (3.12), and starts through the [project.scripts] entry point.
+#
+# No resources or permissions are declared here on purpose. An App resource can reference a
+# workspace secret scope, not a Unity Catalog secret, and cannot express grants on the trace tables;
+# and who may call the App is, in this project, whoever deployed it (me in dev, the environment's
+# service principal in acc and prd), who manages it anyway. The grants the App needs are applied by
+# the release job: evidence_curator/app_permissions.py, docs/agent_deployment.md.
+#
+# The App name is the one in project_config.yml (agent_app_name); the command and the variable names
+# are the ones evidence_curator.release passes when it deploys with the SDK. tests/test_bundle.py
+# checks both.
+resources:
+  apps:
+    evidence_curator_app:
+      name: curator-bharadwajpopuri-${bundle.target}
+      description: "Evidence Curator agent for GLP-1 obesity trials: MLflow AgentServer, Responses API, no UI"
+      source_code_path: ../
+      usage_policy_id: ${var.usage_policy_id}
+      config:
+        command: ["uv", "run", "start-server"]
+        env:
+          - name: EVIDENCE_CURATOR_ENV
+            value: ${bundle.target}
+          - name: GENIE_SPACE_ID
+            value: ${resources.genie_spaces.evidence-curator-space.id}
+          - name: GIT_SHA
+            value: ${var.git_sha}

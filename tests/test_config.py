@@ -7,12 +7,14 @@ present, and how the derived names compose. The real `project_config.yml` is loa
 only to prove it parses; its ids are facts of the workspace, not of this code.
 """
 
+import sys
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 import yaml
 
-from evidence_curator.config import ENVIRONMENTS, ProjectConfig, load_config
+from evidence_curator.config import ENVIRONMENTS, ProjectConfig, load_config, parameter
 
 PROJECT_CONFIG = Path(__file__).resolve().parents[1] / "project_config.yml"
 
@@ -114,3 +116,24 @@ def test_the_repository_config_parses_for_every_environment() -> None:
     for env in ENVIRONMENTS:
         cfg = ProjectConfig.from_yaml(str(PROJECT_CONFIG), env)
         assert cfg.full_schema_name.startswith(f"llmops_{env}.")
+
+
+def test_secret_names_and_the_app_name_are_per_environment(tmp_path: Path) -> None:
+    """The credential secrets are addressed in the environment's own schema; the App name is optional and per environment."""
+    data = {"dev": {**ENV_BLOCK, "agent_app_name": "curator-dev"}, "acc": {**ENV_BLOCK, "catalog": "cat_acc"}}
+    dev = ProjectConfig.from_yaml(write(tmp_path, data), "dev")
+    acc = ProjectConfig.from_yaml(write(tmp_path, data), "acc")
+    assert dev.agent_app_name == "curator-dev" and acc.agent_app_name is None
+    assert dev.secret_name("databricks_client_id") == "cat.sch.databricks_client_id"
+    assert acc.secret_name("databricks_client_secret") == "cat_acc.sch.databricks_client_secret"
+
+
+def test_a_job_parameter_falls_back_to_the_environment_variable_then_the_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Outside a notebook there are no widgets: the upper-cased variable is read, an unset one gives the default."""
+    monkeypatch.setitem(sys.modules, "databricks.sdk.runtime", ModuleType("no_notebook"))  # no dbutils to import
+    monkeypatch.setenv("GENIE_SPACE_ID", "from-env")
+    monkeypatch.delenv("STOP_AFTER", raising=False)
+    assert parameter("genie_space_id", "from-default") == "from-env"
+    assert parameter("stop_after", "true") == "true"

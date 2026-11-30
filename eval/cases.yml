@@ -13,6 +13,10 @@
 #   must_cite          identifiers the answer must cite   must_mention / must_not_mention  terms, case-insensitive
 #   allow_finish       finish reasons that count as completed (default: [answer])
 #
+# `release_check: true` marks the cases the release job also asks of the *deployed* App, after it has
+# deployed it (lecture 5). Between them they need both tools, so a reply that passes shows that the
+# identity the App acts as can reach Lakebase and Genie, not only that the service answers.
+#
 # Registry facts are from docs/trial_snapshot.md (fetched 2026-10-14); the registry is refreshed on
 # every data run, so a count can move. Paper facts are from the passages the agent retrieved on
 # 2026-11-18 (docs/agent_log.md) and are marked "Confirm" until read against the paper itself
@@ -37,6 +41,7 @@ cases:
   - id: D2
     split: dev
     category: paper_result
+    release_check: true
     question: What did SURMOUNT-J report for body weight change with tirzepatide in Japanese participants?
     expectations:
       expected_behavior: >-
@@ -67,6 +72,7 @@ cases:
   - id: D4
     split: dev
     category: registry_lookup
+    release_check: true
     question: Which publications are linked to NCT03548935?
     expectations:
       expected_behavior: >-
