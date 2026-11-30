@@ -1,0 +1,29 @@
+# Lecture 6: the monitoring dashboard of the deployed App, as a bundle resource.
+#
+# The definition (dashboards/evidence_curator_monitoring.lvdash.json) holds two datasets and nothing
+# environment-specific:
+#
+#   traces        SELECT * FROM evidence_curator_monitoring_live: the live view over the trace tables,
+#                 one row per App trace with its latency, tool calls, errors and the latest feedback
+#                 per check (evidence_curator.monitoring.monitoring_view_sql)
+#   http_metrics  the App's own request histogram, from app_otel_metrics (resources/agent_app.yml
+#                 exports it; src/agent_server/http_metrics.py records it)
+#
+# Neither query names a catalog or a schema: dataset_catalog and dataset_schema below supply them, so
+# the one file serves dev, acc and prd. The HTTP dataset finds its App from the catalog it runs in
+# (llmops_dev → curator-bharadwajpopuri-dev), which tests/test_monitoring_resources.py keeps true.
+#
+# `databricks bundle deploy` creates or updates the dashboard; it does not create the view. The view
+# is created by notebooks/agent_monitoring.py (part C) in the environment it is run in, so a
+# dashboard deployed where that notebook never ran shows "table or view not found" in its trace
+# panels until it has. In dev I run it; in acc and prd nothing does yet (docs/agent_monitoring.md).
+#
+# A dashboard costs nothing until someone opens it; then its queries run on the SQL warehouse.
+resources:
+  dashboards:
+    evidence_curator_monitoring:
+      display_name: "Evidence Curator monitoring (${bundle.target})"
+      file_path: dashboards/evidence_curator_monitoring.lvdash.json
+      warehouse_id: ${var.warehouse_id}
+      dataset_catalog: ${var.catalog}
+      dataset_schema: ${var.schema}
