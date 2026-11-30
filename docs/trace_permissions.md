@@ -62,7 +62,7 @@ Chosen in `evidence_curator.agent` and `evidence_curator.tracing`, so that what 
 | `evidence_curator.chat` (AGENT) | the question, session ID, turn ID; the answer, finish reason, tools used, citations | the caller's identity (MLflow adds its own `mlflow.user` to the trace metadata) |
 | `model_call` (CHAT_MODEL) | model, tools offered, per message its role, size and a 240-character preview of user and assistant text; the tool calls requested, a 600-character preview of the text; token usage when the gateway returns it | the system prompt and the tool results a call was given (they are on the tool spans, once) |
 | tool spans (TOOL) | the arguments and the result the model was given (passages are cut to 600 characters by the tool itself) | anything the tool fetched and did not return |
-| `memory_load`, `memory_save` (MEMORY) | session ID, message count and roles, rows written | the history text (it is in the earlier turns' traces) and the memory owner |
+| `memory_load`, `memory_save` (MEMORY) | session ID, message count and roles, rows written; since lecture 6 the PMCIDs and NCT IDs named in the replayed history, so the citation check can run on a stored follow-up turn | the history text (it is in the earlier turns' traces) and the memory owner |
 
 One exception found on 2026-11-18: `mlflow.genai.evaluate` turns on MLflow's auto tracing of the OpenAI client, which added `Completions` and `Embeddings` spans holding the full prompt and the query vector to the traces made during evaluation. The notebook now disables that before evaluating, so evaluation traces follow the same table.
 

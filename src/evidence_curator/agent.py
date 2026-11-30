@@ -244,7 +244,16 @@ class EvidenceCuratorAgent:
         with mlflow.start_span(name="memory_load", span_type=SpanType.MEMORY) as span:
             span.set_inputs({"session_id": session_id, "max_messages": self.history_messages})
             history = self.memory.load_messages(session_id, self.history_messages)  # type: ignore[union-attr]
-            span.set_outputs({"messages": len(history), "roles": [m.get("role") for m in history]})
+            # The history's text stays out of the trace (it is in the earlier turns' traces). Its PMCIDs and NCT IDs
+            # are recorded: a check of this turn's citations on the stored trace must know what the model had seen.
+            replayed = " ".join(str(m.get("content") or "") for m in history)
+            span.set_outputs(
+                {
+                    "messages": len(history),
+                    "roles": [m.get("role") for m in history],
+                    "citations": citations_in(replayed),
+                }
+            )
         return history
 
     def _save_turn(self, session_id: str, turn_id: str, messages: list[dict[str, Any]]) -> int:
