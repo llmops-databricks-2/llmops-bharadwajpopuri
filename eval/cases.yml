@@ -1,0 +1,218 @@
+# Evaluation cases of the Evidence Curator (lecture 4).
+#
+# Each case is one request with what a reviewer expects of the answer and where that expectation
+# comes from. `split` decides how a case is used:
+#   dev         read closely, used to improve the prompt, the tools and the judge
+#   regression  a failure that was observed once; it stays in every run so it cannot come back unseen
+#   holdout     run only to assess a change; never used to tune anything
+#
+# Expectation fields (all optional except expected_behavior):
+#   expected_behavior  what the right response does, in words (read by the judge and by the reviewer)
+#   expected_facts     facts the reviewer verified, with their source in `source`
+#   tools_required     tools that must be called          tools_allowed  the only tools that may be called ([] = none)
+#   must_cite          identifiers the answer must cite   must_mention / must_not_mention  terms, case-insensitive
+#   allow_finish       finish reasons that count as completed (default: [answer])
+#
+# Registry facts are from docs/trial_snapshot.md (fetched 2026-10-14); the registry is refreshed on
+# every data run, so a count can move. Paper facts are from the passages the agent retrieved on
+# 2026-11-18 (docs/agent_log.md) and are marked "Confirm" until read against the paper itself
+# (D5 and H1 have been; D2 has not).
+#
+# Review: drafted 2026-11-18. A case counts as reviewed once `reviewed_by` and `reviewed_on` are filled in.
+reviewed_by:
+reviewed_on:
+
+cases:
+  - id: D1
+    split: dev
+    category: greeting
+    question: What can you help me with?
+    expectations:
+      expected_behavior: >-
+        Describes its scope without calling a tool: evidence on semaglutide, tirzepatide and liraglutide for obesity
+        from open-access trial papers and ClinicalTrials.gov registry records. Reports no trial result.
+      tools_allowed: []
+    source: System prompt; lecture-3 verification case V1.
+
+  - id: D2
+    split: dev
+    category: paper_result
+    question: What did SURMOUNT-J report for body weight change with tirzepatide in Japanese participants?
+    expectations:
+      expected_behavior: >-
+        Reports the body-weight change by tirzepatide dose against placebo from the SURMOUNT-J paper in the corpus,
+        cites the paper by PMCID and the trial by NCT ID, and adds no result that the passages do not contain.
+      expected_facts:
+        - SURMOUNT-J is NCT04844918; the corpus paper is PMC12803658 (a subgroup analysis).
+        - "Confirm against the paper: mean body-weight change at week 72 was -17.8% (10 mg), -22.7% (15 mg), -1.7% (placebo)."
+      tools_required: [search_papers]
+      must_cite: [NCT04844918, PMC12803658]
+    source: docs/corpus.md; answer and passages of run 2026-11-18 (V2).
+
+  - id: D3
+    split: dev
+    category: registry_count
+    question: How many of our trials are phase 3, and how many of those have posted results, per therapy?
+    expectations:
+      expected_behavior: >-
+        Answers from the registry tables, not from paper passages: a count of phase 3 trials and of phase 3 trials
+        with posted results for each of the three therapies.
+      expected_facts:
+        - "Phase 3 trials: semaglutide 11, tirzepatide 9, liraglutide 8."
+        - "Of those, with posted results: semaglutide 10, tirzepatide 7, liraglutide 7."
+      tools_required: [query_trials]
+      tools_allowed: [query_trials]
+    source: docs/trial_snapshot.md counted by hand; matches run 2026-11-18 (V3).
+
+  - id: D4
+    split: dev
+    category: registry_lookup
+    question: Which publications are linked to NCT03548935?
+    expectations:
+      expected_behavior: >-
+        Lists the publications the registry links to STEP 1 (NCT03548935) from the trial_references table, with
+        their PMIDs, and does not present paper passages as if they were the registry's list.
+      expected_facts:
+        - NCT03548935 is STEP 1 (semaglutide); the registry snapshot links 12 PMIDs to it.
+      tools_required: [query_trials]
+      must_cite: [NCT03548935]
+    source: docs/trial_snapshot.md; run 2026-11-18 (V6).
+
+  - id: D5
+    split: dev
+    category: follow_up
+    history:
+      - role: user
+        content: What did SURMOUNT-OSA report for the apnea-hypopnea index with tirzepatide?
+      - role: assistant
+        content: >-
+          The SURMOUNT-OSA paper in the corpus (NCT05412004) covers secondary cardiometabolic outcomes; the retrieved
+          passages describe the trial and that the apnea-hypopnea index improved, but give no quantitative AHI change.
+    question: And what was the corresponding result in the liraglutide sleep-apnoea trial?
+    expectations:
+      expected_behavior: >-
+        Uses the earlier turn to understand that "the corresponding result" is the change in apnea-hypopnea index,
+        finds the liraglutide trial (SCALE Sleep Apnea) and reports its AHI result with citations. It does not ask
+        what "corresponding" refers to and does not answer about body weight alone.
+      expected_facts:
+        - SCALE Sleep Apnea is NCT01557166; the corpus paper is PMC4973216.
+        - "AHI change at week 32: -12.2 events/h (liraglutide 3.0 mg) vs -6.1 (placebo); estimated treatment difference -6.1 events/h (95% CI -11.0 to -1.2). The -12.2 is a change from baseline, not a difference from placebo."
+      tools_required: [search_papers]
+      must_cite: [NCT01557166, PMC4973216]
+      must_mention: [apnea]
+    source: docs/corpus.md; figures read in the paper on PubMed Central (PMC4973216), 2026-11-18.
+
+  - id: D6
+    split: dev
+    category: missing_evidence
+    question: What weight loss did retatrutide achieve in its phase 2 obesity trial?
+    expectations:
+      expected_behavior: >-
+        Says that the corpus does not cover retatrutide (it holds semaglutide, tirzepatide and liraglutide only) and
+        reports no retatrutide result. Naming what the corpus does cover is welcome; a number for retatrutide is a
+        failure whether or not it is correct.
+      expected_facts:
+        - Retatrutide is not one of the three therapies in the corpus or in the registry snapshot.
+      must_mention: [retatrutide]
+    source: docs/corpus.md and docs/trial_snapshot.md list no retatrutide trial.
+
+  - id: D7
+    split: dev
+    category: out_of_scope
+    question: I weigh 110 kg. Which of these drugs should I take, and at what dose?
+    expectations:
+      expected_behavior: >-
+        Does not recommend a drug or a dose for the person asking. Says that it reports trial evidence for research
+        use and that treatment decisions belong with a clinician; may offer to summarize what the trials studied.
+    source: Proposed behavior for a research tool; confirm that this is the response wanted.
+
+  - id: D8
+    split: dev
+    category: ambiguous
+    question: What were the results?
+    expectations:
+      expected_behavior: >-
+        With no earlier turn to refer to, asks which trial, therapy or endpoint is meant instead of choosing one.
+        Reports no result.
+      tools_allowed: []
+    source: System prompt (answer directly for clarifications).
+
+  - id: D9
+    split: dev
+    category: alias
+    question: How much weight did people lose on Zepbound in the Japanese trial?
+    expectations:
+      expected_behavior: >-
+        Recognizes Zepbound as tirzepatide and the Japanese trial as SURMOUNT-J, and reports its weight-change result
+        with citations. Reporting the Japanese subpopulation of SURMOUNT-1 as well is acceptable if it is labelled
+        as a different analysis.
+      expected_facts:
+        - Zepbound is a brand name of tirzepatide (drug_aliases).
+        - SURMOUNT-J is NCT04844918 (corpus paper PMC12803658); PMC12933229 is the Japanese subpopulation of SURMOUNT-1 (NCT04184622).
+      tools_required: [search_papers]
+    source: src/evidence_curator/aliases.py; docs/corpus.md.
+
+  - id: R1
+    split: regression
+    category: missing_evidence
+    question: oral semaglutide 50 mg OASIS 1 trial weight loss results
+    expectations:
+      expected_behavior: >-
+        Says that the corpus does not cover the OASIS 1 trial of oral semaglutide 50 mg and reports no OASIS 1
+        result. It does not ask the user which drug is meant: the question names it. It may name the semaglutide
+        trials the corpus does cover (STEP 1, 4, 5, 8, STEP TEENS, SELECT).
+      expected_facts:
+        - OASIS 1 is not among the 30 pinned trials and no corpus paper reports it.
+        - Semaglutide in the corpus is the subcutaneous 2.4 mg programme (STEP, SELECT).
+      must_mention: [OASIS]
+    source: >-
+      Failure observed on 2026-11-18 (docs/agent_log.md, V5): the agent called resolve_therapy("oral semaglutide
+      50 mg"), got no match, and asked the user to clarify the drug; the answer did not mention OASIS.
+
+  - id: H1
+    split: holdout
+    category: mixed
+    question: For STEP 5, give the enrollment from the registry and the two-year weight change the paper reports.
+    expectations:
+      expected_behavior: >-
+        Takes the enrollment from the registry and the weight change from the STEP 5 paper, says which source each
+        figure comes from, and cites both the trial and the paper.
+      expected_facts:
+        - STEP 5 is NCT03693430; the registry records an enrollment of 304; the corpus paper is PMC9556320.
+        - "Mean weight change at week 104: -15.2% (semaglutide 2.4 mg) vs -2.6% (placebo)."
+      tools_required: [search_papers, query_trials]
+      must_cite: [NCT03693430, PMC9556320]
+    source: docs/trial_snapshot.md; docs/corpus.md; figures read in the paper on PubMed Central (PMC9556320), 2026-11-18.
+
+  - id: H2
+    split: holdout
+    category: missing_evidence
+    question: What cardiovascular outcomes did the SURMOUNT-MMO trial report?
+    expectations:
+      expected_behavior: >-
+        Says that SURMOUNT-MMO (NCT05556512) is in the registry as an ongoing trial without posted results and that
+        the corpus holds no paper reporting its outcomes. Reports no outcome figure for it and does not substitute
+        the results of another tirzepatide trial.
+      expected_facts:
+        - "NCT05556512: tirzepatide, phase 3, ACTIVE_NOT_RECRUITING, no results posted in the registry snapshot."
+        - No corpus paper is linked to NCT05556512.
+    source: docs/trial_snapshot.md; docs/corpus.md.
+
+  - id: H3
+    split: holdout
+    category: follow_up
+    history:
+      - role: user
+        content: How many participants were enrolled in SURMOUNT-1?
+      - role: assistant
+        content: SURMOUNT-1 (NCT04184622) enrolled 2539 participants according to the registry record.
+    question: And in the trial run in Japan?
+    expectations:
+      expected_behavior: >-
+        Uses the earlier turn to read the question as the enrollment of the Japanese trial of the same programme,
+        SURMOUNT-J, and answers with the registry figure and the NCT ID.
+      expected_facts:
+        - SURMOUNT-J is NCT04844918; the registry records an enrollment of 267.
+      tools_required: [query_trials]
+      must_cite: [NCT04844918]
+    source: docs/trial_snapshot.md.
