@@ -61,4 +61,10 @@ Service, answer and trace: no problem found.
 
 ## Observations
 
-_Filled in after the run: whether the answer is right, not only present; what the trace shows that the reply does not; which identity each step ran as; what differs between this run and the release job's._
+The answers are right, not only present. Turn 1's three figures are all in the passage it cites, `PMC12803658:section:0009`; that passage is the introduction of a 2026 paper restating the trial's result, so the citation is a secondary source for these numbers. Turn 2's 267 matches the registry's enrollment for NCT04844918; the registry also records that 225 participants were analysed after one site was excluded, which the answer does not say and the question did not ask.
+
+The trace shows what the reply does not. Retrieval returned five passages from two papers, three of them about another trial (NCT04184622); the model cited only the one whose trial ID matched. The turn took 4.0 s: two model calls (1.2 s and 1.1 s), the search (1.0 s) and 0.7 s of session memory in Lakebase; 3,963 tokens. Turn 2's `memory_load` returned the first turn's two messages, so "that trial" was resolved from memory, and the agent switched from `search_papers` to `query_trials` for a count.
+
+Three identities took part. I called the App and started and stopped it. The App's own service principal (`e8420c53…`) read the two secrets at start-up. Everything the agent did (model, search, Genie, session memory, traces) ran as the dev service principal (`0c4a7f33…`), and I read its traces back as myself.
+
+Compared with the release job: that run deployed commit `e71cb48` and asked two separate check questions; this run uploaded nothing, the platform resumed that release as a new deployment, and the two questions shared a session. The resumed deployment lists its environment variables without values, so the revision is known from the trace's `git_sha` tag. `model_version` reads `local` because the App sets no `MODEL_VERSION`.
