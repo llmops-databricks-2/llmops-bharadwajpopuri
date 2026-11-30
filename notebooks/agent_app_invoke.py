@@ -14,8 +14,8 @@
 # MAGIC
 # MAGIC | Part | What it does | Homework evidence |
 # MAGIC |---|---|---|
-# MAGIC | A | Reads the App: compute, the active deployment and the environment it was deployed with; names the three identities | the App uses the intended Genie space and environment |
-# MAGIC | B | Starts the compute, which resumes the active deployment (no new code), and waits for `GET /health` | start is not deploy, and a started App is not yet a serving one |
+# MAGIC | A | Reads the App's compute state and names the three identities | who calls, who starts up, as whom the agent acts |
+# MAGIC | B | Starts the compute, which resumes the last release (no new code); reads the deployment and its environment; waits for `GET /health` | start is not deploy; the App uses the intended Genie space and environment; a started App is not yet a serving one |
 # MAGIC | C | Two requests in one session through the Responses API, with an OAuth token | HTTP status, the answer's content |
 # MAGIC | D | Reads both traces back from Unity Catalog: spans, tags, the session | the request's trace and its tool execution |
 # MAGIC | E | Stops the App | no compute left running |
@@ -110,34 +110,28 @@ md(
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## A. What is deployed, and who is who
+# MAGIC ## A. Who is who
+# MAGIC
+# MAGIC What is deployed is asked in section B, after the start: a stopped App reports no deployment at
+# MAGIC all (`active_deployment` is empty until its compute runs), and the release job always leaves the
+# MAGIC App stopped.
 
 # COMMAND ----------
 
 app = w.apps.get(name=app_name)
-active = app.active_deployment
-if active is None:
-    raise RuntimeError(
-        f"{app_name} has no active deployment: run `databricks bundle run evaluate_deploy_app -t {env}` first"
-    )
-deployed_env = {var.name: var.value for var in (active.env_vars or [])}
-deployed_sha = deployed_env.get("GIT_SHA")
+compute_before = app.compute_status.state.value
 try:
     actor: str | None = runtime_principal(w, cfg)
 except Exception as exc:  # noqa: BLE001 - reading the ID needs READ SECRET; the run goes on without it
     logger.warning(f"the acting service principal's ID could not be read: {type(exc).__name__}")
     actor = None
-logger.info(f"{app_name}: compute {app.compute_status.state.value}, deployment {active.deployment_id}, {deployed_env}")
+logger.info(f"{app_name}: compute {compute_before} before this run")
 md(
     "## A. The App",
     "",
     "| | |",
     "| --- | --- |",
-    f"| Compute before this run | `{app.compute_status.state.value}` |",
-    f"| Active deployment | `{active.deployment_id}`, created {active.create_time}, "
-    f"state `{active.status.state.value if active.status and active.status.state else '?'}` |",
-    f"| Deployed with | command `{' '.join(active.command or [])}`; environment `{cell(deployed_env, 300)}` |",
-    f"| Source revision (`GIT_SHA`) | `{deployed_sha}` |",
+    f"| Compute before this run | `{compute_before}` |",
     f"| Caller of this run | `{mask(me)}`: calling the App needs `CAN USE` on it, starting and stopping it "
     "`CAN MANAGE`; whoever deployed the bundle has both |",
     f"| The App's own service principal | {short(app.service_principal_client_id)}: reads the two credential "
@@ -149,10 +143,17 @@ md(
 if apply_grants:
     if not actor or not app.service_principal_client_id:
         raise RuntimeError("cannot apply the grants: the App's or the acting service principal's ID is not known")
+    # The space's ID is in the running deployment's environment; for a stopped App it has to be given or configured.
+    running_env = {var.name: var.value for var in (getattr(app.active_deployment, "env_vars", None) or [])}
+    space_id = running_env.get("GENIE_SPACE_ID") or parameter("genie_space_id", cfg.genie_space_id or "")
     granted = [
         *grant_app_secret_access(w, cfg, app.service_principal_client_id),
         *grant_runtime_trace_access(w, cfg, actor),
-        *(["CAN RUN on the Genie space"] if grant_genie_run(w, deployed_env.get("GENIE_SPACE_ID", ""), actor) else []),
+        *(
+            (["CAN RUN on the Genie space"] if grant_genie_run(w, space_id, actor) else [])
+            if space_id
+            else ["CAN RUN on the Genie space NOT applied: its ID is unknown while the App is stopped (GENIE_SPACE_ID)"]
+        ),
         *grant_genie_table_access(w, cfg, actor),
     ]
     logger.info(f"applied {len(granted)} grants")
@@ -173,17 +174,37 @@ problems: list[str] = []
 replies: list[tuple[str, AppReply]] = []
 try:
     app = start_app(w, app_name)
-    state = app.app_status.state.value if app.app_status and app.app_status.state else "?"
-    logger.info(f"started: compute {app.compute_status.state.value}, application {state}")
     token = app_token(w, app)
+    # The start returns when the compute is up, which is before the resumed deployment exists: `/health` is
+    # what says the last release has come up, and only then does the App report a deployment to read.
     serving = wait_until_serving(app.url, token)
     logger.info(f"GET /health: healthy {serving.healthy} after {serving.seconds:.0f} s, {serving.attempts} attempts")
+    app = w.apps.get(name=app_name)
+    state = app.app_status.state.value if app.app_status and app.app_status.state else "?"
+    active = app.active_deployment
+    deployed_env = {var.name: var.value for var in (getattr(active, "env_vars", None) or [])}
+    deployed_sha = deployed_env.get("GIT_SHA")
+    logger.info(f"started: compute {app.compute_status.state.value}, application {state}, deployment {deployed_env}")
     md(
         "## B. Start",
         "",
-        f"`start_and_wait` resumed deployment `{active.deployment_id}`: compute `{app.compute_status.state.value}`, "
-        f"application `{state}`. No source was uploaded or activated by this run. That state says the command was "
-        "started; whether the process listens is a separate question, asked of `GET /health`: "
+        f"The compute was `{compute_before}`. `start_and_wait` brought it to `{app.compute_status.state.value}`; "
+        + (
+            f"the platform resumed the last release as deployment `{active.deployment_id}` (created "
+            f"{active.create_time}, state `{active.status.state.value if active.status and active.status.state else '?'}`)"
+            if active is not None
+            else "**no deployment is reported**"
+        )
+        + f"; application `{state}`. No source was uploaded or activated by this run.",
+        "",
+        "| | |",
+        "| --- | --- |",
+        f"| Deployed with | command `{' '.join(getattr(active, 'command', None) or [])}`; environment "
+        f"`{cell(deployed_env, 300)}` |",
+        f"| Source revision (`GIT_SHA`) | `{deployed_sha or 'not reported; see the git_sha tag of the trace in D'}` |",
+        "",
+        "Those states say the command was started; whether the process listens is a separate question, asked of "
+        "`GET /health`: "
         + (
             f"it answered 200 after {serving.seconds:.0f} s ({serving.attempts} attempts)."
             if serving.healthy
@@ -194,7 +215,12 @@ try:
         "",
     )
     if not serving.healthy:
-        raise AppNotServing(serving.problem())
+        raise AppNotServing(
+            serving.problem()
+            if active is not None
+            else f"{app_name} has no deployment after its compute started and never answered /health: nothing was "
+            f"ever released to it. Run `databricks bundle run evaluate_deploy_app -t {env}` first"
+        )
     for turn, question in enumerate((case["question"], FOLLOW_UP), start=1):
         reply = call_app(app.url, app_name, token, question, session_id=session_id, request_id=f"{session_id}-{turn}")
         replies.append((question, reply))

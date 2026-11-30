@@ -44,24 +44,11 @@ class Stage:
         self.parameters = parameters
         self.workspace = MagicMock()
         self.workspace.current_user.me.return_value = SimpleNamespace(user_name="someone@example.com")
-        self.workspace.apps.get.side_effect = lambda name: SimpleNamespace(
-            name=name,
-            url="https://app.example",
-            service_principal_client_id="aaaaaaaa-app",
-            oauth2_app_client_id="oauth-client",
-            compute_status=SimpleNamespace(state=ComputeState.ACTIVE),
-            app_status=SimpleNamespace(state=ApplicationState.RUNNING, message=""),
-            active_deployment=SimpleNamespace(
-                deployment_id="dep-1",
-                create_time="2026-11-29T10:00:00Z",
-                command=["uv", "run", "start-server"],
-                status=SimpleNamespace(state=SimpleNamespace(value="SUCCEEDED")),
-                env_vars=[
-                    SimpleNamespace(name="GIT_SHA", value="abc1234"),
-                    SimpleNamespace(name="GENIE_SPACE_ID", value="space-1"),
-                ],
-            ),
-        )
+        # As the platform reports it: a stopped App has no deployment; starting it resumes the last release, if any.
+        self.running = False
+        self.released = True
+        self.reads_of_deployment_before_health = 0
+        self.workspace.apps.get.side_effect = self.app
         # The notebooks find eval/cases.yml and docs/ from the working directory.
         shutil.copytree(ROOT / "eval", tmp_path / "eval")
         shutil.copy(ROOT / "project_config.yml", tmp_path / "project_config.yml")
@@ -93,7 +80,41 @@ class Stage:
         patch(release, "wait_until_serving", self.health)
         patch(release, "app_state", lambda w, name: {"compute": "ACTIVE", "application": "RUNNING"})
         patch(release, "call_app", self.call)
-        patch(release, "stop_app", self.record("stop", True))
+        patch(release, "stop_app", self.stop)
+
+    def app(self, name: str) -> SimpleNamespace:
+        """Describe the App as the platform would at this moment."""
+        stage = self
+
+        class Described(SimpleNamespace):
+            @property
+            def active_deployment(self) -> object:
+                if stage.running and "health" not in stage.events:
+                    stage.reads_of_deployment_before_health += 1
+                return self.deployment
+
+        return Described(
+            name=name,
+            url="https://app.example",
+            service_principal_client_id="aaaaaaaa-app",
+            oauth2_app_client_id="oauth-client",
+            compute_status=SimpleNamespace(state=ComputeState.ACTIVE if self.running else ComputeState.STOPPED),
+            app_status=SimpleNamespace(
+                state=ApplicationState.RUNNING if self.running else ApplicationState.UNAVAILABLE, message=""
+            ),
+            deployment=None
+            if not (self.running and self.released)
+            else SimpleNamespace(
+                deployment_id="dep-1",
+                create_time="2026-11-29T10:00:00Z",
+                command=["uv", "run", "start-server"],
+                status=SimpleNamespace(state=SimpleNamespace(value="SUCCEEDED")),
+                env_vars=[
+                    SimpleNamespace(name="GIT_SHA", value="abc1234"),
+                    SimpleNamespace(name="GENIE_SPACE_ID", value="space-1"),
+                ],
+            ),
+        )
 
     def record(self, event: str, result: object) -> Any:  # noqa: ANN401 - a stand-in for any collaborator
         """Build a collaborator that records its use and returns `result`."""
@@ -126,6 +147,7 @@ class Stage:
     def deploy(self, workspace: object, app_name: str, source: str, environment: dict[str, str]) -> SimpleNamespace:
         """Stand in for the Apps SDK deployment."""
         self.events.append(f"deploy:{source}:{environment['EVIDENCE_CURATOR_ENV']}:{environment['GIT_SHA']}")
+        self.running = True
         if self.fail == "deployment":
             raise RuntimeError("deployment failed")
         return SimpleNamespace(deployment_id="dep-2")
@@ -133,12 +155,19 @@ class Stage:
     def start(self, workspace: object, app_name: str) -> object:
         """Stand in for starting the compute."""
         self.events.append("start")
+        self.running = True
         return self.workspace.apps.get(app_name)
+
+    def stop(self, workspace: object, app_name: str) -> bool:
+        """Stand in for stopping the compute."""
+        self.events.append("stop")
+        self.running = False
+        return True
 
     def health(self, url: str, token: str) -> Serving:
         """Stand in for polling GET /health: the process answers, or never does."""
         self.events.append("health")
-        if self.fail == "process":
+        if self.fail == "process" or not self.released:
             return Serving(healthy=False, seconds=240.0, attempts=48, last_status=502)
         return Serving(healthy=True, seconds=20.0, attempts=5, last_status=200)
 
@@ -309,6 +338,11 @@ def test_the_invoke_notebook_resumes_calls_twice_reads_the_traces_stops_and_writ
     assert stage.events == ["start", "health", "call:D2", "call:follow-up", "stop"]  # no grant, no deployment
     text = (tmp_path / "docs" / "agent_app_log.md").read_text()
     assert "## A. The App" in text and "`abc1234`" in text and "## E. Stop" in text
+    # The release job leaves the App stopped, and a stopped App reports no deployment: it is read after the start.
+    assert "| Compute before this run | `STOPPED` |" in text and "compute `STOPPED`. The App and its deployment" in text
+    assert "resumed the last release as deployment `dep-1`" in text and text.index("## B. Start") < text.index("dep-1")
+    # The start returns before the resumed deployment exists: the notebook waits for /health and reads it afterwards.
+    assert stage.reads_of_deployment_before_health == 0
     assert "`GET /health`: it answered 200 after 20 s (5 attempts)." in text
     assert "| 1 | What did SURMOUNT-J report" in text and "PMC12803658" in text and "| 2 | And how many" in text
     assert "└ search_papers | TOOL" in text and "`memory_load` returned" in text
@@ -322,7 +356,8 @@ def test_the_invoke_notebook_writes_the_log_then_fails_when_the_answer_does_not_
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """A reply that fails its case is recorded, the App is still stopped, and the run ends in an error."""
-    stage = Stage(monkeypatch, tmp_path, {"env": "acc", "apply_grants": "true"})
+    # The App is stopped, so no deployment names the Genie space: with APPLY_GRANTS its ID is given.
+    stage = Stage(monkeypatch, tmp_path, {"env": "acc", "apply_grants": "true", "genie_space_id": "space-1"})
     stage.fail = "answer"
     with pytest.raises(RuntimeError, match="turn 1: required_content"):
         runpy.run_path(str(INVOKE_NOTEBOOK))
@@ -343,3 +378,17 @@ def test_the_invoke_notebook_records_an_app_that_does_not_serve_stops_it_and_fai
     text = (tmp_path / "docs" / "agent_app_log.md").read_text()
     assert "**it did not answer 200** within 240 s (last: 502)" in text and '"application": "RUNNING"' in text
     assert "## C. Two requests" not in text and "## E. Stop" in text and "- the App was reported as started" in text
+
+
+def test_the_invoke_notebook_says_so_when_nothing_was_ever_released_and_stops_what_it_started(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An App the bundle created and no release job deployed: starting it resumes nothing, and nothing is asked."""
+    stage = Stage(monkeypatch, tmp_path, {"env": "acc"})
+    stage.released = False
+    with pytest.raises(RuntimeError, match="has no deployment after its compute started"):
+        runpy.run_path(str(INVOKE_NOTEBOOK))
+    assert stage.events == ["start", "health", "stop"]
+    text = (tmp_path / "docs" / "agent_app_log.md").read_text()
+    assert "**no deployment is reported**" in text and "bundle run evaluate_deploy_app -t acc" in text
+    assert "## C. Two requests" not in text and "## E. Stop" in text
