@@ -3,7 +3,7 @@
 `AgentServer("ResponsesAgent")` is MLflow's FastAPI application: it validates each request as a
 Responses API request, calls the registered handler inside a span, and serves `POST /responses`
 (what the OpenAI client calls), `POST /invocations`, `GET /health` and `GET /agent/info`. There is
-no user interface: the App is an API.
+no user interface: the App is an API. Every response it sends is timed by `agent_server.http_metrics`.
 """
 
 import os
@@ -13,10 +13,15 @@ import sys
 # isort: off
 import agent_server.agent  # noqa: F401 - imported for its side effects: credentials, tracing, handlers
 from mlflow.genai.agent_server import AgentServer
+
+from agent_server.http_metrics import configure_http_metrics
 # isort: on
 
 server = AgentServer("ResponsesAgent")
 app = server.app
+# Lecture 6: one duration measurement per HTTP response, exported when App telemetry is configured.
+# Kept in a module variable so the provider, and its export thread, live as long as the process.
+metrics_provider = configure_http_metrics(app)
 
 
 def main() -> None:

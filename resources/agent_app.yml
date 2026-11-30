@@ -22,6 +22,15 @@
 # The App name is the one in project_config.yml (agent_app_name); the command and the variable names
 # are the ones evidence_curator.release passes when it deploys with the SDK. tests/test_bundle.py
 # checks both.
+#
+# Lecture 6, telemetry_export_destinations: the App's own telemetry goes to three tables in the
+# environment's schema. They are a second stream, apart from the MLflow traces of the agent (the
+# experiment's llmops_otel_* tables): app_otel_logs receives the App's log lines once the setting is
+# in place and the App has been deployed again; app_otel_metrics receives what the process itself
+# exports, here the request-duration histogram of src/agent_server/http_metrics.py; app_otel_spans
+# stays empty, because the agent's spans are written by MLflow to the trace tables. The platform
+# creates the tables on first use, in the name of whoever deploys the bundle, who therefore needs
+# to be allowed to create tables in the schema. Ingestion is billed separately from the App's compute.
 resources:
   apps:
     evidence_curator_app:
@@ -29,6 +38,11 @@ resources:
       description: "Evidence Curator agent for GLP-1 obesity trials: MLflow AgentServer, Responses API, no UI"
       source_code_path: ../
       usage_policy_id: ${var.usage_policy_id}
+      telemetry_export_destinations:
+        - unity_catalog:
+            logs_table: ${var.catalog}.${var.schema}.app_otel_logs
+            metrics_table: ${var.catalog}.${var.schema}.app_otel_metrics
+            traces_table: ${var.catalog}.${var.schema}.app_otel_spans
       config:
         command: ["uv", "run", "start-server"]
         env:
